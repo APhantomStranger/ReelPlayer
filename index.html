@@ -1375,8 +1375,15 @@ const state = {
   routeDiag: false,         // when true, measure AudioContext.outputLatency to detect real route changes
 };
 /* app metadata + changelog (newest first) */
-const APP_VERSION = '3.8.2';
+const APP_VERSION = '3.8.3';
 const CHANGELOG = [
+  { v:'3.8.3', date:'Nov 20, 2026', items:[
+    'Fixed the app silently refusing to play anything. A real log showed every launch stopping right after "Loaded 0 audiobook(s)" without ever reaching the music-folder check or "Boot complete", and every song tap logging "Loading" and then nothing: no error, no warning. Chrome had stopped answering the folder-permission check for the saved music folder, and Reel waited for that answer forever, both at startup and on every play.',
+    'Every folder-permission and file-read step now has a time limit. When one runs out, the debug log names the exact step that got stuck, Reel stops calling into that folder, and a message tells you what to do: tap the folder + button at the top and pick your music folder again. Picking the same folder keeps your playlists and favourites, because songs are matched by their path inside that folder.',
+    'Each song that has to be fetched from the folder now leaves a one-line trace in the debug log, for example "queryPermission=granted 8ms \u2192 handle.getFile=ok 15ms", so the next file-access problem shows up in the log immediately. Songs already open this session skip this and aren\u2019t logged.',
+    'The same protection covers audiobook chapters, cover art lookups, the rescan buttons, the background rescan and the delete-file permission check. When the folder is stuck, the rescan buttons go straight to the folder picker instead of waiting out another check first.',
+    'Startup now logs the saved music and audiobook folder names and the permission answer for each, so a stuck folder is identifiable from the first lines of the log.',
+  ]},
   { v:'3.8.2', date:'Nov 10, 2026', items:[
     'A single song on repeat is now gapless too. With one song looping on repeat-all, Reel skipped preloading because the "next" song was the same as the current one, so every loop fell back to the old load path with about 250ms of silence. A real log showed "Underground Palace" looping this way, starting a loop with the app in the background, then going silent for 7.7 minutes with no pause recorded. The same song is now preloaded into the spare player, so each loop switches over with no gap. Shuffle with a single song is covered too.',
     'Fixed the end-of-song summary in the debug log counting paused time as lost audio. A song that sat deliberately stopped for two hours was reported as "7282s lost". The summary now measures only the time the song was supposed to be playing, and notes separately how long it spent paused. Silent stalls, where the player claims to be playing but no audio moves, still count as lost, since catching those is what the summary is for.',
@@ -2236,6 +2243,7 @@ async function pickFolderFSAccess(){
     state.dirHandle = handle;
     state.usingFolder = true;
     Log.info('User selected music folder: "'+handle.name+'"');
+    if(musicFolderBroken){ musicFolderBroken = false; Log.info('Music folder re-picked \u2014 stuck-folder state cleared'); }
     await DB.set('dirHandle', handle).catch(()=>{});
     await scanAndImportFolder(true);
   }catch(e){
@@ -2680,7 +2688,7 @@ async function findFolderArt(dirPath){
       // art for this session (playback still requests it properly on tap).
       let ok = true;
       if(typeof state.dirHandle.queryPermission === 'function'){
-        ok = (await state.dirHandle.queryPermission({mode:'read'})) === 'granted';
+        ok = !musicFolderBroken && (await withTimeout(state.dirHandle.queryPermission({mode:'read'}), FS_TIMEOUT.query, 'art queryPermission')) === 'granted';
       }
       if(ok){
         const dirHandle = await walkDirHandle(state.dirHandle, dirPath);
@@ -2940,32 +2948,96 @@ applyAudioSettingsToAll();
    revoking the outgoing track's URL can never pull the source out from under
    the element that is about to play. */
 
+/* ============================================================================
+   FILE-ACCESS TIMEOUTS (v3.8.3)
+   A real log (Nov 20) showed the app stuck with no error at all: every
+   launch stopped after "Loaded 0 audiobook(s)" without ever reaching the
+   music-folder permission check or "Boot complete", and every play tap
+   logged "Loading ..." and then nothing. Chrome's folder-permission calls
+   on the saved music folder were simply never answering, and the app
+   awaited them forever. Every such call now has a time limit. When one
+   runs out, the log says exactly which step stuck, the saved folder is
+   marked as broken, and the app tells you to pick the folder again
+   instead of silently doing nothing.
+============================================================================ */
+const FS_TIMEOUT = { query: 4000, request: 30000, getFile: 8000, walk: 8000, sanity: 4000, db: 4000 };
+class FsTimeoutError extends Error {
+  constructor(what, ms){ super(what+' did not answer within '+(ms/1000)+'s'); this.name='FsTimeoutError'; this.what=what; this.ms=ms; }
+}
+function withTimeout(promise, ms, what){
+  let timer;
+  return Promise.race([
+    Promise.resolve(promise).finally(()=>clearTimeout(timer)),
+    new Promise((_, reject)=>{ timer = setTimeout(()=>reject(new FsTimeoutError(what, ms)), ms); }),
+  ]);
+}
+/* Set once Chrome has stopped answering for the saved music folder. While
+   set, the app stops calling into that folder (each call would just hang
+   again) and steers every recovery path straight to re-picking it. */
+let musicFolderBroken = false;
+function markMusicFolderBroken(err){
+  if(musicFolderBroken) return;
+  musicFolderBroken = true;
+  const name = state.dirHandle && state.dirHandle.name ? '"'+state.dirHandle.name+'"' : 'your music';
+  Log.error('MUSIC FOLDER ACCESS STUCK: '+(err&&err.message?err.message:err)+'. Chrome is not answering for the saved folder '+name
+    +'. Fix: tap the folder (+) button at the top and choose the '+name+' folder again. Picking the same folder keeps your playlists and favourites.');
+}
+function musicFolderRepickMessage(){
+  const name = state.dirHandle && state.dirHandle.name ? '\u201c'+state.dirHandle.name+'\u201d' : 'music';
+  return 'Folder access is stuck \u2014 tap the folder + button at the top and pick your '+name+' folder again';
+}
+
 async function fileForSong(s){
+  // Every step is timed and traced, so a stuck step names itself in the log.
+  const trace = [];
+  const step = async (label, ms, fn)=>{
+    const t0 = Date.now();
+    try{
+      const r = await withTimeout(fn(), ms, label);
+      trace.push(label+'='+(typeof r==='string'?r:'ok')+' '+(Date.now()-t0)+'ms');
+      return r;
+    }catch(e){
+      trace.push(label+'='+(e&&e.name==='FsTimeoutError'?'TIMED OUT':'failed')+' '+(Date.now()-t0)+'ms');
+      throw e;
+    }
+  };
+  const finish = (result)=>{
+    if(trace.length) Log.info('File access for "'+s.title+'": '+trace.join(' \u2192 ')+(result?'':' \u2192 NO FILE'));
+    return result;
+  };
   if(s.file){
     try{
       // A cheap sanity read: if the underlying file is gone (renamed/deleted),
       // .slice(0,0).arrayBuffer() will throw, and we'll try the handle instead.
-      await s.file.slice(0,0).arrayBuffer();
-      return s.file;
+      await step('cached file check', FS_TIMEOUT.sanity, ()=>s.file.slice(0,0).arrayBuffer());
+      return s.file; // the normal fast path; not logged, to keep the log quiet
     }catch(e){ /* fall through to handle */ }
+  }
+  if(musicFolderBroken){
+    Log.warn('File access for "'+s.title+'": skipped \u2014 the saved music folder is stuck and needs to be picked again');
+    return null;
   }
   // Only request permission on the ROOT folder handle. Chrome extends that
   // grant to every child, so one prompt per session covers all songs.
   // (Previously we asked on each file handle, which prompted for every song.)
   if(state.dirHandle && typeof state.dirHandle.queryPermission === 'function'){
     try{
-      const perm = await state.dirHandle.queryPermission({mode:'read'});
+      const perm = await step('queryPermission', FS_TIMEOUT.query, ()=>state.dirHandle.queryPermission({mode:'read'}));
       if(perm !== 'granted'){
-        const req = await state.dirHandle.requestPermission({mode:'read'});
-        if(req !== 'granted') return null;
+        const req = await step('requestPermission', FS_TIMEOUT.request, ()=>state.dirHandle.requestPermission({mode:'read'}));
+        if(req !== 'granted') return finish(null);
       }
-    }catch(e){ /* ignore, try direct file handle below */ }
+    }catch(e){
+      if(e && e.name==='FsTimeoutError'){ markMusicFolderBroken(e); return finish(null); }
+      /* otherwise ignore, try direct file handle below */
+    }
   }
   if(s.handle){
     try{
-      const f = await s.handle.getFile();
-      if(f){ s.file = f; return f; }
+      const f = await step('handle.getFile', FS_TIMEOUT.getFile, ()=>s.handle.getFile());
+      if(f){ s.file = f; return finish(f); }
     }catch(e){
+      if(e && e.name==='FsTimeoutError'){ markMusicFolderBroken(e); return finish(null); }
       console.warn('handle.getFile failed for',s.path,'-',e && e.message ? e.message : e);
     }
   }
@@ -2973,15 +3045,18 @@ async function fileForSong(s){
   // Handles the case where the persisted per-file handle became invalid.
   if(state.dirHandle && s.path){
     try{
-      const walked = await walkPath(state.dirHandle, s.path);
+      const walked = await step('walk folder path', FS_TIMEOUT.walk, ()=>walkPath(state.dirHandle, s.path));
       if(walked){
         s.handle = walked;
-        const f = await walked.getFile();
-        if(f){ s.file = f; return f; }
+        const f = await step('walked getFile', FS_TIMEOUT.getFile, ()=>walked.getFile());
+        if(f){ s.file = f; return finish(f); }
       }
-    }catch(e){ console.warn('dirHandle walk failed for',s.path,'-',e && e.message ? e.message : e); }
+    }catch(e){
+      if(e && e.name==='FsTimeoutError'){ markMusicFolderBroken(e); return finish(null); }
+      console.warn('dirHandle walk failed for',s.path,'-',e && e.message ? e.message : e);
+    }
   }
-  return null;
+  return finish(null);
 }
 
 /* Follow a stored relative path (e.g. "Rock/Nirvana/Bleach/01.mp3")
@@ -3499,7 +3574,9 @@ async function playSong(id){
     file = await loadSongInto(standbyAudio, s);
     if(!file){
       console.warn('[Reel] cannot open song:', {id, path:s.path, hasHandle:!!s.handle, hasFile:!!s.file, hasDirHandle:!!state.dirHandle});
-      if(state.dirHandle){
+      if(musicFolderBroken){
+        toastDone(musicFolderRepickMessage(), false, true);
+      }else if(state.dirHandle){
         toastDone('Folder access denied \u2014 tap the song again to allow', false, true);
       }else{
         toastDone('Can\u2019t open this file \u2014 try re-importing', false, true);
@@ -5746,7 +5823,8 @@ function startAutoRescan(){
     if(document.hidden) return;
     if(userWantsPlaying) return; // never let a background scan touch anything while the user wants a song playing
     try{
-      const perm = await state.dirHandle.queryPermission({mode:'read'});
+      if(musicFolderBroken) return;
+      const perm = await withTimeout(state.dirHandle.queryPermission({mode:'read'}), FS_TIMEOUT.query, 'auto-rescan queryPermission');
       if(perm!=='granted') return;
       const guard = {count:0, foldersScanned:0, errors:0, skippedDeep:0};
       const acc=[]; await scanDir(state.dirHandle,'',acc,guard,0);
@@ -5815,12 +5893,17 @@ function wire(){
   $('emptyPickFiles').addEventListener('click', ()=>$('filesInput').click());
   $('btnRescan').addEventListener('click', async ()=>{
     if(state.dirHandle){
+      // When the saved folder is stuck, go straight to the picker: it needs
+      // this still-fresh tap, and waiting out another timeout would use it up.
+      if(musicFolderBroken){ importFlow(); return; }
       try{
-        const perm = await state.dirHandle.queryPermission({mode:'read'});
+        const perm = await withTimeout(state.dirHandle.queryPermission({mode:'read'}), FS_TIMEOUT.query, 'music folder queryPermission');
         if(perm==='granted'){ await scanAndImportFolder(true); return; }
-        const req = await state.dirHandle.requestPermission({mode:'read'});
+        const req = await withTimeout(state.dirHandle.requestPermission({mode:'read'}), FS_TIMEOUT.request, 'music folder requestPermission');
         if(req==='granted'){ await scanAndImportFolder(true); return; }
-      }catch(e){}
+      }catch(e){
+        if(e && e.name==='FsTimeoutError'){ markMusicFolderBroken(e); toastDone(musicFolderRepickMessage(), false, true); return; }
+      }
     }
     importFlow();
   });
@@ -6117,9 +6200,9 @@ async function ensureFolderWritePermission(){
     return {granted:true, errored:false};
   }
   try{
-    let perm = await state.dirHandle.queryPermission({mode:'readwrite'});
+    let perm = await withTimeout(state.dirHandle.queryPermission({mode:'readwrite'}), FS_TIMEOUT.query, 'write queryPermission');
     if(perm !== 'granted'){
-      perm = await state.dirHandle.requestPermission({mode:'readwrite'});
+      perm = await withTimeout(state.dirHandle.requestPermission({mode:'readwrite'}), FS_TIMEOUT.request, 'write requestPermission');
     }
     return {granted: perm==='granted', errored:false};
   }catch(e){
@@ -6604,21 +6687,31 @@ async function boot(){
   // try to resume the audiobooks folder (separate from music)
   if(hasFSAccess){
     try{
-      const bh = await DB.get('booksDirHandle');
+      const bh = await withTimeout(DB.get('booksDirHandle'), FS_TIMEOUT.db, 'reading the saved audiobook folder');
       if(bh){
         state.booksDirHandle = bh;
-        const bperm = await bh.queryPermission({mode:'read'});
+        Log.info('Saved audiobook folder: "'+(bh.name||'?')+'" \u2014 checking permission');
+        const bperm = await withTimeout(bh.queryPermission({mode:'read'}), FS_TIMEOUT.query, 'audiobook folder queryPermission');
+        Log.info('Audiobook folder permission: '+bperm);
         if(bperm==='granted'){ state.usingBooksFolder = true; scanBooksFolder(false); }
+      }else{
+        Log.info('No saved audiobook folder');
       }
-    }catch(e){ console.warn('books resume failed', e); }
+    }catch(e){
+      if(e && e.name==='FsTimeoutError') Log.error('AUDIOBOOK FOLDER ACCESS STUCK at startup: '+e.message+' \u2014 continuing without it. Re-pick the audiobook folder from Playlists \u2192 Audiobooks.');
+      else console.warn('books resume failed', e);
+    }
   }
   // try to resume folder
   if(hasFSAccess){
     try{
-      const handle = await DB.get('dirHandle');
+      const handle = await withTimeout(DB.get('dirHandle'), FS_TIMEOUT.db, 'reading the saved music folder');
+      if(!handle) Log.info('No saved music folder');
       if(handle){
         state.dirHandle = handle;
-        const perm = await handle.queryPermission({mode:'read'});
+        Log.info('Saved music folder: "'+(handle.name||'?')+'" \u2014 checking permission');
+        const perm = await withTimeout(handle.queryPermission({mode:'read'}), FS_TIMEOUT.query, 'music folder queryPermission');
+        Log.info('Music folder permission: '+perm);
         if(perm==='granted'){
           state.usingFolder=true;
           Log.info('Music folder permission already granted — scanning');
@@ -6633,7 +6726,12 @@ async function boot(){
           primeFolderPermission();
         }
       }
-    }catch(e){ console.warn('resume failed', e); }
+    }catch(e){
+      if(e && e.name==='FsTimeoutError'){
+        markMusicFolderBroken(e);
+        toastDone(musicFolderRepickMessage(), false, true);
+      }else console.warn('resume failed', e);
+    }
   }
   refreshCurrentView();
   // v3.7.4: if route diagnostics were left on from a previous session,
@@ -6659,13 +6757,17 @@ function primeFolderPermission(){
   const prime = async ()=>{
     document.removeEventListener('pointerdown', prime, true);
     try{
-      const perm = await state.dirHandle.requestPermission({mode:'read'});
+      if(musicFolderBroken) return;
+      const perm = await withTimeout(state.dirHandle.requestPermission({mode:'read'}), FS_TIMEOUT.request, 'music folder requestPermission');
       if(perm==='granted'){
         state.usingFolder = true;
         await scanAndImportFolder(false);
         startAutoRescan();
       }
-    }catch(e){ /* user dismissed — they'll be asked again on their first song tap */ }
+    }catch(e){
+      if(e && e.name==='FsTimeoutError') markMusicFolderBroken(e);
+      /* otherwise the user dismissed — they'll be asked again on their first song tap */
+    }
   };
   document.addEventListener('pointerdown', prime, {capture:true, once:true});
 }
@@ -6714,7 +6816,7 @@ function onAppForeground(){
   // retries for the event loop. Rescans still happen normally via the 45s
   // background interval whenever nothing is playing.
   if(state.usingFolder && state.dirHandle && !userWantsPlaying){
-    state.dirHandle.queryPermission({mode:'read'}).then(p=>{ if(p==='granted') scanAndImportFolder(false); }).catch(()=>{});
+    if(!musicFolderBroken) withTimeout(state.dirHandle.queryPermission({mode:'read'}), FS_TIMEOUT.query, 'foreground rescan queryPermission').then(p=>{ if(p==='granted') scanAndImportFolder(false); }).catch(e=>{ if(e && e.name==='FsTimeoutError') markMusicFolderBroken(e); });
   }
 }
 document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) onAppForeground(); });
@@ -7025,12 +7127,17 @@ function onSettingsInput(e){
 }
 async function doRescanFromSettings(){
   if(state.dirHandle){
+    // When the saved folder is stuck, go straight to the picker: it needs
+    // this still-fresh tap, and waiting out another timeout would use it up.
+    if(musicFolderBroken){ importFlow(); return; }
     try{
-      const perm = await state.dirHandle.queryPermission({mode:'read'});
+      const perm = await withTimeout(state.dirHandle.queryPermission({mode:'read'}), FS_TIMEOUT.query, 'music folder queryPermission');
       if(perm==='granted'){ await scanAndImportFolder(true); return; }
-      const req = await state.dirHandle.requestPermission({mode:'read'});
+      const req = await withTimeout(state.dirHandle.requestPermission({mode:'read'}), FS_TIMEOUT.request, 'music folder requestPermission');
       if(req==='granted'){ await scanAndImportFolder(true); return; }
-    }catch(e){}
+    }catch(e){
+      if(e && e.name==='FsTimeoutError'){ markMusicFolderBroken(e); toastDone(musicFolderRepickMessage(), false, true); return; }
+    }
   }
   importFlow();
 }
@@ -7434,7 +7541,7 @@ async function findBookFolderImage(folder){
   if(!state.booksDirHandle) return null;
   try{
     if(typeof state.booksDirHandle.queryPermission==='function'){
-      if((await state.booksDirHandle.queryPermission({mode:'read'}))!=='granted') return null;
+      if((await withTimeout(state.booksDirHandle.queryPermission({mode:'read'}), FS_TIMEOUT.query, 'audiobook art queryPermission'))!=='granted') return null;
     }
     const dir = await walkDirHandle(state.booksDirHandle, folder);
     if(!dir) return null;
@@ -7451,17 +7558,18 @@ async function fileForPart(part){
   if(part.file){
     try{ await part.file.slice(0,0).arrayBuffer(); return part.file; }catch(e){}
   }
+  const stuck = (e)=>{ if(e && e.name==='FsTimeoutError'){ Log.error('AUDIOBOOK FOLDER ACCESS STUCK: '+e.message+' \u2014 re-pick the audiobook folder from Playlists \u2192 Audiobooks.'); return true; } return false; };
   if(state.booksDirHandle && typeof state.booksDirHandle.queryPermission==='function'){
     try{
-      let perm = await state.booksDirHandle.queryPermission({mode:'read'});
-      if(perm!=='granted'){ perm = await state.booksDirHandle.requestPermission({mode:'read'}); if(perm!=='granted') return null; }
-    }catch(e){}
+      let perm = await withTimeout(state.booksDirHandle.queryPermission({mode:'read'}), FS_TIMEOUT.query, 'audiobook folder queryPermission');
+      if(perm!=='granted'){ perm = await withTimeout(state.booksDirHandle.requestPermission({mode:'read'}), FS_TIMEOUT.request, 'audiobook folder requestPermission'); if(perm!=='granted') return null; }
+    }catch(e){ if(stuck(e)) return null; }
   }
   if(part.handle){
-    try{ const f = await part.handle.getFile(); if(f){ part.file=f; return f; } }catch(e){}
+    try{ const f = await withTimeout(part.handle.getFile(), FS_TIMEOUT.getFile, 'chapter getFile'); if(f){ part.file=f; return f; } }catch(e){ if(stuck(e)) return null; }
   }
   if(state.booksDirHandle && part.path){
-    try{ const fh = await walkPath(state.booksDirHandle, part.path); if(fh){ part.handle=fh; const f = await fh.getFile(); if(f){ part.file=f; return f; } } }catch(e){}
+    try{ const fh = await withTimeout(walkPath(state.booksDirHandle, part.path), FS_TIMEOUT.walk, 'chapter folder walk'); if(fh){ part.handle=fh; const f = await withTimeout(fh.getFile(), FS_TIMEOUT.getFile, 'chapter getFile'); if(f){ part.file=f; return f; } } }catch(e){ if(stuck(e)) return null; }
   }
   return null;
 }

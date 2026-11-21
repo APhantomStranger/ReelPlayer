@@ -1375,8 +1375,13 @@ const state = {
   routeDiag: false,         // when true, measure AudioContext.outputLatency to detect real route changes
 };
 /* app metadata + changelog (newest first) */
-const APP_VERSION = '3.8.3';
+const APP_VERSION = '3.8.4';
 const CHANGELOG = [
+  { v:'3.8.4', date:'Nov 21, 2026', items:[
+    'Fixed songs still refusing to play after picking the music folder again. A real log showed the folder itself working fine (permission granted, and a full rescan read all 1807 files) while each song\u2019s separately saved link to its own file hung. Reel tried that old per-file link first, gave up after 8 seconds, and then wrongly reported the whole folder as stuck, so the next taps were skipped too.',
+    'Songs are now found through the music folder you granted, by their path inside it, instead of through the old per-file link. The old link is only tried if the folder lookup can\u2019t find the song, it gets 3 seconds instead of 8, and if it doesn\u2019t answer it is thrown away so it\u2019s never waited on again. A dead link on one song no longer marks the whole folder as stuck; only the folder itself not answering does.',
+    'Fixed refreshed file links being lost on restart. A rescan refreshes every song\u2019s link, but the library was only saved when the scan found new songs. With nothing new, every song got its old links back the next time the app opened. The library is now saved after every scan that finds files.',
+  ]},
   { v:'3.8.3', date:'Nov 20, 2026', items:[
     'Fixed the app silently refusing to play anything. A real log showed every launch stopping right after "Loaded 0 audiobook(s)" without ever reaching the music-folder check or "Boot complete", and every song tap logging "Loading" and then nothing: no error, no warning. Chrome had stopped answering the folder-permission check for the saved music folder, and Reel waited for that answer forever, both at startup and on every play.',
     'Every folder-permission and file-read step now has a time limit. When one runs out, the debug log names the exact step that got stuck, Reel stops calling into that folder, and a message tells you what to do: tap the folder + button at the top and pick your music folder again. Picking the same folder keeps your playlists and favourites, because songs are matched by their path inside that folder.',
@@ -2269,6 +2274,11 @@ async function scanAndImportFolder(showToast){
   Log.info(diag);
   if(showToast) toastProgress(1, diag);
   const {added} = await importFiles(acc);
+  // v3.8.4: a scan refreshes every song's file link, but the library used to
+  // be saved only when NEW songs were found, so after a restart every song
+  // got its old (possibly dead) links back. Save whenever the scan found
+  // files, so the refreshed links survive a restart.
+  if(acc.length>0 && added===0) saveLibrary();
   const removed = syncLibraryAfterScan(acc, guard);
   if(showToast){
     if(removed>0){
@@ -2960,7 +2970,7 @@ applyAudioSettingsToAll();
    marked as broken, and the app tells you to pick the folder again
    instead of silently doing nothing.
 ============================================================================ */
-const FS_TIMEOUT = { query: 4000, request: 30000, getFile: 8000, walk: 8000, sanity: 4000, db: 4000 };
+const FS_TIMEOUT = { query: 4000, request: 30000, getFile: 8000, walk: 8000, sanity: 4000, db: 4000, staleHandle: 3000 };
 class FsTimeoutError extends Error {
   constructor(what, ms){ super(what+' did not answer within '+(ms/1000)+'s'); this.name='FsTimeoutError'; this.what=what; this.ms=ms; }
 }
@@ -3032,28 +3042,39 @@ async function fileForSong(s){
       /* otherwise ignore, try direct file handle below */
     }
   }
-  if(s.handle){
-    try{
-      const f = await step('handle.getFile', FS_TIMEOUT.getFile, ()=>s.handle.getFile());
-      if(f){ s.file = f; return finish(f); }
-    }catch(e){
-      if(e && e.name==='FsTimeoutError'){ markMusicFolderBroken(e); return finish(null); }
-      console.warn('handle.getFile failed for',s.path,'-',e && e.message ? e.message : e);
-    }
-  }
-  // Last resort: walk down state.dirHandle using the song's stored path.
-  // Handles the case where the persisted per-file handle became invalid.
+  // v3.8.4: look the song up through the music folder FIRST, using its path.
+  // A real log (Nov 21) showed the folder itself working (permission granted,
+  // a full rescan read all 1807 files) while every song's separately saved
+  // per-file link hung on getFile. The folder is what you just granted, so a
+  // link built from it now is the one that works; the old per-file link is
+  // only a fallback for a song the folder walk can't find.
   if(state.dirHandle && s.path){
     try{
-      const walked = await step('walk folder path', FS_TIMEOUT.walk, ()=>walkPath(state.dirHandle, s.path));
+      const walked = await step('folder lookup', FS_TIMEOUT.walk, ()=>walkPath(state.dirHandle, s.path));
       if(walked){
-        s.handle = walked;
-        const f = await step('walked getFile', FS_TIMEOUT.getFile, ()=>walked.getFile());
-        if(f){ s.file = f; return finish(f); }
+        const f = await step('getFile', FS_TIMEOUT.getFile, ()=>walked.getFile());
+        if(f){ s.handle = walked; s.file = f; return finish(f); }
       }
     }catch(e){
+      // The folder itself not answering really is a stuck folder.
       if(e && e.name==='FsTimeoutError'){ markMusicFolderBroken(e); return finish(null); }
-      console.warn('dirHandle walk failed for',s.path,'-',e && e.message ? e.message : e);
+      // Otherwise (e.g. the file was moved or renamed), try the saved link.
+    }
+  }
+  if(s.handle){
+    try{
+      const f = await step('saved file link', FS_TIMEOUT.staleHandle, ()=>s.handle.getFile());
+      if(f){ s.file = f; return finish(f); }
+    }catch(e){
+      // A single song's saved link going dead says nothing about the folder:
+      // drop the link so it is never waited on again, and don't mark the
+      // folder stuck.
+      if(e && e.name==='FsTimeoutError'){
+        Log.warn('Saved file link for "'+s.title+'" stopped answering \u2014 discarded (the music folder itself is fine)');
+        s.handle = null;
+      }else{
+        console.warn('handle.getFile failed for',s.path,'-',e && e.message ? e.message : e);
+      }
     }
   }
   return finish(null);

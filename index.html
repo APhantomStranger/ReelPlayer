@@ -1398,8 +1398,11 @@ const state = {
   routeDiag: false,         // when true, measure AudioContext.outputLatency to detect real route changes
 };
 /* app metadata + changelog (newest first) */
-const APP_VERSION = '3.9.0';
+const APP_VERSION = '3.9.1';
 const CHANGELOG = [
+  { v:'3.9.1', date:'Dec 16, 2026', items:[
+    'Fixed: a few seconds into each new song the sound cut out completely, on Bluetooth and on wired USB-C, while the song kept running silently until pause and play were pressed. It happened when the app set up the following song in a second, standby player while the current one was playing. The app now only finds the next song\u2019s file in advance and loads it when the current song ends, so nothing is set up alongside a playing song. Songs now have a very short gap between them (about a tenth to a third of a second).',
+  ]},
   { v:'3.9.0', date:'Dec 16, 2026', items:[
     'Audiobooks now has its own button in the bottom bar, where Artists used to be, so books are one tap away from anywhere. It is no longer inside the Playlists menu.',
     'Audiobook position is now saved every second while a book plays, and instantly whenever it stops: pause, headphones or lock screen, sleep timer, switching to music, switching books, leaving the app, or the app being closed. The spot is written to two places on the phone, and when the app opens the last book is put straight back in the player at that spot. Press play and it continues from there.',
@@ -3537,6 +3540,7 @@ function maybeFireDeferredPreload(){
   preloadNextTrack();
 }
 let preloadToken = 0;
+let preparedId = null;   // v3.9.1: next song whose file has been found in advance
 async function preloadNextTrack(){
   // Skipping tracks quickly can otherwise leave two preloads racing to own
   // the same standby element; the newest wins and older ones bail out.
@@ -3552,18 +3556,29 @@ async function preloadNextTrack(){
     // background. The standby element is a separate player, so loading the
     // same file into it is fine.
     if(!nextId) return;
-    if(preloadedId === nextId) return;         // already staged
+    if(preparedId === nextId) return;          // already found
     const s = state.library.get(nextId);
     if(!s || isWmaFile(s.name || s.path)) return;
-    const el = standbyAudio;
-    const file = await loadSongInto(el, s);
-    // Bail if a newer preload superseded this one, or if the elements
-    // swapped underneath us while the file was being resolved.
-    if(myToken !== preloadToken || el !== standbyAudio) return;
+    /* v3.9.1: only FIND the next song's file here (the slow part: 1.5s
+       for a folder lookup in a real log), and keep it ready. It is NOT
+       loaded into the standby player until this song ends.
+       Why: a real log (At The Hop, Dec 16) plus Chris's report: a few
+       seconds into each new song the sound cut out completely, on Bluetooth
+       AND on wired USB-C, while the player itself kept running (its
+       position kept advancing, no pause, no stall detected). Pause + play
+       on the headphones brought the sound back. The cut-out lined up with
+       the moment the next song was loaded into the second player, and in
+       v3.8.0 the same load at the very start of a song lined up with the
+       start-of-song pause bursts. Setting up a second player while one is
+       playing is what disturbs the phone's audio output, so it no longer
+       happens. The cost is a short gap between songs (about 0.1-0.3s,
+       logged as load-to-play), instead of none. */
+    const t0 = Date.now();
+    const file = await fileForSong(s);
+    if(myToken !== preloadToken) return;
     if(file){
-      preloadedId = nextId;
-      preloadedIsBook = false;
-      Log.info('Preloaded next track "'+s.title+'" into the standby element (gapless transition ready)');
+      preparedId = nextId;
+      Log.info('Next song ready: "'+s.title+'" found in '+(Date.now()-t0)+'ms. It goes into the player when this song ends (no second player is set up while a song plays).');
     }
   }catch(e){ /* preloading must never break playback */ }
 }
@@ -3612,6 +3627,8 @@ async function playSong(id){
   // element, so it can start immediately with no file read and no decode —
   // this is what removes the silent window at a track transition.
   const usedPreload = (preloadedId === id && !preloadedIsBook && standbyAudio.src);
+  const usedPrepared = !usedPreload && preparedId === id && !!s.file;
+  preparedId = null;
   preloadToken++;   // any in-flight preload is now stale; it will bail out
   let file = null;
   if(usedPreload){
@@ -3656,7 +3673,7 @@ async function playSong(id){
     await audio.play();
     state.playing = true;
     Log.info('Playing "'+s.title+'" by '+s.artist+' \u00b7 load-to-play '+(Date.now()-loadStart)+'ms'
-      +(usedPreload?' (gapless \u2014 preloaded)':'')+' \u00b7 '+audioDiag());
+      +(usedPreload?' (gapless \u2014 preloaded)':'')+(usedPrepared?' (file found in advance)':'')+' \u00b7 '+audioDiag());
   }catch(e){
     state.playing = false;
     pendingResumeReason = null;

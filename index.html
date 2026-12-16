@@ -347,8 +347,9 @@
     border-top:1px solid var(--line);display:flex;z-index:25;
   }
   nav button{
+    white-space:nowrap;
     flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;
-    color:var(--muted-2);font-size:20px;font-weight:600;padding:8px 4px;
+    color:var(--muted-2);font-size:min(20px, 4.1vw);font-weight:600;padding:8px 4px;
   }
   nav button svg{width:40px;height:40px;}
   nav button.active{color:var(--amber);}
@@ -905,6 +906,14 @@
   .bulkrow.checked:active{background:rgba(var(--accent-rgb),.26);}
   .bulkrow.checked .row-title{color:var(--amber);}
 
+  /* Books Read This Year list */
+  .rl-row{align-items:flex-start;}
+  .rl-line{font-size:18px;color:var(--muted);margin-top:6px;line-height:1.4;}
+  .rl-dim{color:var(--muted-2);}
+  .rl-live{color:var(--amber);}
+  .rl-head{margin-top:18px;padding-top:4px;}
+  .rl-empty{padding:6px 20px 14px;color:var(--muted);font-size:19px;line-height:1.5;}
+
   /* chapter list reuses .sheet */
   .chap-item{display:flex;align-items:center;gap:16px;padding:20px 24px;width:100%;text-align:left;min-height:72px;}
   .chap-item:active{background:var(--surface);}
@@ -1011,7 +1020,6 @@
 
     <!-- AUDIOBOOKS -->
     <section class="view" id="view-books" data-view="books">
-      <div class="back-bar"><button id="booksBack"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg><span>Playlists</span></button></div>
       <div class="books-scroll" id="booksBody"></div>
     </section>
 
@@ -1060,7 +1068,7 @@
   <nav id="nav">
     <button class="active" data-nav="songs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>Songs</button>
     <button data-nav="albums"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.4"/></svg>Albums</button>
-    <button data-nav="artists"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>Artists</button>
+    <button data-nav="books"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>Audiobooks</button>
     <button data-nav="playlists"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>Playlists</button>
   </nav>
 
@@ -1194,6 +1202,21 @@
   </div>
   <div class="dup-bottom">
     <button class="btn-danger" id="unplayableRemoveBtn" style="width:100%;">Remove selected</button>
+  </div>
+</div>
+
+<div class="bulkadd" id="readLogView">
+  <div class="bulkadd-top">
+    <button class="bulkadd-done" id="readLogDone" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg><span>Back</span></button>
+    <div class="bulkadd-title" id="readLogTitle">Books Read This Year</div>
+    <div class="bulkadd-count" id="readLogCount"></div>
+  </div>
+  <div class="opts" id="readLogYears" style="padding:0 20px 10px;"></div>
+  <div class="list-wrap">
+    <div class="dup-scroll" id="readLogList"></div>
+  </div>
+  <div class="dup-bottom">
+    <button class="btn-primary" id="readLogExport" style="width:100%;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Export list to phone (CSV)</button>
   </div>
 </div>
 
@@ -1375,8 +1398,19 @@ const state = {
   routeDiag: false,         // when true, measure AudioContext.outputLatency to detect real route changes
 };
 /* app metadata + changelog (newest first) */
-const APP_VERSION = '3.8.4';
+const APP_VERSION = '3.9.0';
 const CHANGELOG = [
+  { v:'3.9.0', date:'Dec 16, 2026', items:[
+    'Audiobooks now has its own button in the bottom bar, where Artists used to be, so books are one tap away from anywhere. It is no longer inside the Playlists menu.',
+    'Audiobook position is now saved every second while a book plays, and instantly whenever it stops: pause, headphones or lock screen, sleep timer, switching to music, switching books, leaving the app, or the app being closed. The spot is written to two places on the phone, and when the app opens the last book is put straight back in the player at that spot. Press play and it continues from there.',
+    'Fixed: after listening to a book and then playing music, the app kept treating songs as the book. Every few seconds it saved the song\u2019s position into the book, which is how a book could end up at the wrong spot. Music and books are now fully separate.',
+    'Fixed: a position save at the moment a chapter opened could record 0:00 before the jump to the saved spot happened. The saved spot is now never replaced by 0:00 during loading.',
+    'Fixed: the last few seconds of listening could be lost when the app closed, because the save was delayed. Saves at stop and close now happen immediately.',
+    'New: Books Read This Year, opened from the button on the Audiobooks screen. Every book you start is listed with the date you started it, how far in you are, and when and why it last stopped (pause, switching to music, app closed, and so on). A book counts as read once you reach 20%, and the app shows a message when that happens. Earlier years can be picked at the top. Export saves the list to your phone\u2019s Downloads as a spreadsheet file (CSV).',
+    'Book percentages are now accurate. Before, only chapters already played were counted, so a long book could show a big percentage after one chapter. While the app still doesn\u2019t know every chapter\u2019s length, it estimates by chapter (shown with a ~), and it quietly measures the remaining chapters in the background so the number becomes exact.',
+    'Audiobook covers: art embedded in m4b and m4a files (the usual audiobook format) is now shown, as well as mp3 art and cover images in the book\u2019s folder. Covers are saved on the phone so they appear instantly, and the cover now also shows on the lock screen and notification.',
+    'If you remove a book and add it back later, it picks up where you stopped instead of starting over.',
+  ]},
   { v:'3.8.4', date:'Nov 21, 2026', items:[
     'Fixed songs still refusing to play after picking the music folder again. A real log showed the folder itself working fine (permission granted, and a full rescan read all 1807 files) while each song\u2019s separately saved link to its own file hung. Reel tried that old per-file link first, gave up after 8 seconds, and then wrongly reported the whole folder as stuck, so the next taps were skipped too.',
     'Songs are now found through the music folder you granted, by their path inside it, instead of through the old per-file link. The old link is only tried if the folder lookup can\u2019t find the song, it gets 3 seconds instead of 8, and if it doesn\u2019t answer it is thrown away so it\u2019s never waited on again. A dead link on one song no longer marks the whole folder as stuck; only the folder itself not answering does.',
@@ -2553,15 +2587,6 @@ function renderPlaylists(){
       + '<svg class="arow-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>'
       + '</div>';
   }
-  // Audiobooks entry (its own content type + player)
-  const bookI = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>';
-  const bookCount = state.books.size;
-  html += '<div class="plrow" data-act="books">'
-    + '<div class="plrow-art" style="background:linear-gradient(145deg,var(--lime),#5f7a12);">'+bookI+'</div>'
-    + '<div class="plrow-main"><div class="plrow-name">Audiobooks</div>'
-    + '<div class="plrow-sub">'+(bookCount? pluralize(bookCount,'book') : 'Tap to set up')+'</div></div>'
-    + '<svg class="arow-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>'
-    + '</div>';
   html += '<div style="font-size:14px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--muted-2);margin:18px 18px 6px;">Your playlists</div>';
   if(state.playlists.length===0){
     html += '<div style="padding:6px 20px 20px;color:var(--muted);font-size:17px;line-height:1.5;">No playlists yet. Tap “New playlist” above, then add songs from the ••• menu on any track.</div>';
@@ -2613,7 +2638,7 @@ function openDetail(type, key){
     + (canEdit ? '<button class="btn-ghost" data-act="pledit"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg></button>' : '')
     + '</div>';
   lazyArt($('detailHeader'));
-  $('detailBackLabel').textContent = ({album:'Albums',artist:'Artists',playlist:'Playlists'})[type] || 'Library';
+  $('detailBackLabel').textContent = VIEW_TITLES[prevMainView] || 'Library';
   switchView('detail', true);
   renderDetail();
 }
@@ -3606,6 +3631,13 @@ async function playSong(id){
     }
   }
 
+  // v3.9.0: switching from an audiobook to music. The app used to stay in
+  // audiobook mode after a song started, so the book code kept running
+  // against the song: every 5 seconds it saved the SONG's position into the
+  // book, overwriting where the book was really stopped. Leave book mode
+  // here, after the song's file opened (so a song that fails to open doesn't
+  // strand the book), recording where and why the book stopped.
+  if(state.mode==='book') leaveBookMode('Switched to music');
   const outgoing = audio;          // the element that was playing the previous track
   swapAudioElements();             // standby (holding this track) becomes active
   state.currentId = id;
@@ -3732,6 +3764,7 @@ function togglePlay(){
   lastExternalPauseAt = 0;
   if(state.mode==='book'){
     if(!state.currentBookId) return;
+    if(!bookIsLoaded()){ playBook(state.currentBookId, {openPlayer:false}); return; }
     if(audio.paused){ pendingResumeReason='user pressed play (audiobook)'; audio.play(); state.playing=true; }
     else { requestPause('user pressed pause (audiobook)'); saveBookProgress(true); }
     updatePlayButtons();
@@ -3812,7 +3845,9 @@ function logResumed(reason){
   Log.info('RESUMED \u2014 '+reason+' \u00b7 '+audioDiag());
 }
 
+let lastRequestedPause = { at:0, reason:'' };
 function requestPause(reason){
+  lastRequestedPause = { at:Date.now(), reason: reason||'' };
   intentionalPause = true;
   pendingIntentionalPauseReason = reason || 'unspecified (no reason given)';
   userWantsPlaying = false;
@@ -5859,8 +5894,10 @@ function startAutoRescan(){
 /* ============================================================================
    Navigation / view switching
 ============================================================================ */
-const VIEW_TITLES = {songs:'Songs',albums:'Albums',artists:'Artists',playlists:'Playlists',detail:'',settings:'Settings',about:'About'};
-const LIB_VIEWS = ['songs','albums','artists','playlists'];
+const VIEW_TITLES = {songs:'Songs',albums:'Albums',artists:'Artists',books:'Audiobooks',playlists:'Playlists',detail:'',settings:'Settings',about:'About'};
+// v3.9.0: Audiobooks replaced Artists in the bottom bar. The artist screen
+// still exists (reached from a song's \u2022\u2022\u2022 menu \u2192 Go to artist).
+const LIB_VIEWS = ['songs','albums','books','playlists'];
 let prevMainView = 'songs';
 function switchView(v, isDetail){
   if(LIB_VIEWS.includes(v)) prevMainView = v;
@@ -5876,6 +5913,7 @@ function switchView(v, isDetail){
   if(v==='settings') renderSettings();
   else if(v==='about') renderAbout();
   else if(v==='log') renderLogView();
+  else if(v==='books') renderBooks();
   refreshCurrentView();
 }
 
@@ -6705,6 +6743,10 @@ async function boot(){
   // load persisted audiobooks (metadata + resume positions)
   const loadedBooks = await loadBooks();
   Log.info('Loaded '+loadedBooks+' audiobook(s) from local storage');
+  // v3.9.0: reading log first (re-added books restore their spot from it),
+  // then put the last audiobook back in the player at its exact spot.
+  await loadReadingLog();
+  await restoreBookResume();
   // try to resume the audiobooks folder (separate from music)
   if(hasFSAccess){
     try{
@@ -6719,7 +6761,7 @@ async function boot(){
         Log.info('No saved audiobook folder');
       }
     }catch(e){
-      if(e && e.name==='FsTimeoutError') Log.error('AUDIOBOOK FOLDER ACCESS STUCK at startup: '+e.message+' \u2014 continuing without it. Re-pick the audiobook folder from Playlists \u2192 Audiobooks.');
+      if(e && e.name==='FsTimeoutError') Log.error('AUDIOBOOK FOLDER ACCESS STUCK at startup: '+e.message+' \u2014 continuing without it. Re-pick the audiobook folder from the Audiobooks tab.');
       else console.warn('books resume failed', e);
     }
   }
@@ -7362,10 +7404,16 @@ async function buildBooksFromEntries(entries){
       b.title = b.title || title; b.author = b.author || author;
       updated++;
     }else{
+      // v3.9.0: books get removed and re-added often. If the reading log
+      // remembers where this book was stopped, start from there again.
+      const le = readingLog[bookId];
+      const resumeFrom = (le && le.position && !le.finishedAt) ? {part:le.position.part||0, time:le.position.time||0} : {part:0, time:0};
+      if(resumeFrom.part||resumeFrom.time) Log.info('Re-added audiobook "'+title+'": restored its saved spot (chapter '+(resumeFrom.part+1)+', '+fmtTime(resumeFrom.time)+')');
       state.books.set(bookId, {
         id:bookId, title, author, folder, isLoose,
         parts,
-        position:{part:0, time:0},
+        position:resumeFrom,
+        positionAt: le ? (le.lastStoppedAt||le.lastPlayedAt||0) : 0,
         finished:false,
         addedAt: Date.now(),
         lastPlayedAt: 0,
@@ -7425,19 +7473,27 @@ function rebuildBooksOrder(){
 
 /* ---- persistence: metadata + resume positions (handles persist, files don't) ---- */
 let booksSaveTimer = null;
+function serializeBooks(){
+  const arr = [];
+  for(const b of state.books.values()){
+    arr.push({
+      id:b.id, title:b.title, author:b.author, folder:b.folder, isLoose:!!b.isLoose,
+      position:b.position, positionAt:b.positionAt||0, finished:!!b.finished, addedAt:b.addedAt, lastPlayedAt:b.lastPlayedAt,
+      parts: b.parts.map(p=>({ name:p.name, path:p.path, size:p.size, duration:p.duration||0, handle:p.handle||null })),
+    });
+  }
+  return arr;
+}
 function saveBooks(){
   clearTimeout(booksSaveTimer);
-  booksSaveTimer = setTimeout(()=>{
-    const arr = [];
-    for(const b of state.books.values()){
-      arr.push({
-        id:b.id, title:b.title, author:b.author, folder:b.folder, isLoose:!!b.isLoose,
-        position:b.position, finished:!!b.finished, addedAt:b.addedAt, lastPlayedAt:b.lastPlayedAt,
-        parts: b.parts.map(p=>({ name:p.name, path:p.path, size:p.size, duration:p.duration||0, handle:p.handle||null })),
-      });
-    }
-    DB.set('books', arr).catch(e=>console.warn('saveBooks failed', e));
-  }, 400);
+  booksSaveTimer = setTimeout(()=>{ DB.set('books', serializeBooks()).catch(e=>console.warn('saveBooks failed', e)); }, 400);
+}
+/* v3.9.0: write right now, no delay. The delayed version above is fine
+   during normal use, but at app close or when Android suspends the page the
+   delayed write often never ran, losing the latest audiobook position. */
+function saveBooksNow(){
+  clearTimeout(booksSaveTimer); booksSaveTimer = null;
+  try{ DB.set('books', serializeBooks()).catch(e=>console.warn('saveBooks failed', e)); }catch(e){}
 }
 async function loadBooks(){
   try{
@@ -7449,6 +7505,7 @@ async function loadBooks(){
         id:b.id, title:b.title, author:b.author||'', folder:b.folder||'', isLoose:!!b.isLoose,
         parts: (b.parts||[]).map(p=>({ name:p.name, path:p.path, size:p.size||0, duration:p.duration||0, handle:p.handle||null, file:null })),
         position: b.position||{part:0,time:0},
+        positionAt: b.positionAt||0,
         finished: !!b.finished,
         addedAt: b.addedAt||Date.now(),
         lastPlayedAt: b.lastPlayedAt||0,
@@ -7465,19 +7522,44 @@ function openBooksView(){
   renderBooks();
 }
 function bookProgressFraction(b){
-  const total = bookTotalDuration(b);
-  if(!total) return b.finished?1:0;
-  let elapsed = 0;
-  for(let i=0;i<b.position.part && i<b.parts.length;i++) elapsed += (b.parts[i].duration||0);
-  elapsed += b.position.time||0;
-  return Math.max(0, Math.min(1, elapsed/total));
+  if(b.finished) return 1;
+  return computeBookPercent(b, b.position).pct/100;
+}
+/* v3.9.0: a chapter's length is only known once that chapter has been
+   loaded, so the old "elapsed / sum of known lengths" gave nonsense for
+   multi-chapter books (chapter 1 of 20, half played, showed as 50%). Until
+   every chapter's length is known, estimate by chapter count instead, and
+   say it's an estimate. */
+function allChapterLengthsKnown(b){ return b.parts.length>0 && b.parts.every(p=>p.duration>0); }
+function computeBookPercent(b, pos){
+  const parts = b.parts||[];
+  if(!parts.length || !pos) return {pct:0, estimated:true};
+  const pi = Math.max(0, Math.min(parts.length-1, pos.part||0));
+  const t = Math.max(0, pos.time||0);
+  let pct;
+  if(allChapterLengthsKnown(b)){
+    let total = 0, elapsed = 0;
+    for(let i=0;i<parts.length;i++){ total += parts[i].duration; if(i<pi) elapsed += parts[i].duration; }
+    elapsed += Math.min(t, parts[pi].duration);
+    pct = total>0 ? elapsed/total*100 : 0;
+    return {pct: Math.max(0, Math.min(100, pct)), estimated:false};
+  }
+  const pd = parts[pi].duration;
+  const within = pd>0 ? Math.min(1, t/pd) : 0;
+  pct = (pi + within) / parts.length * 100;
+  return {pct: Math.max(0, Math.min(100, pct)), estimated:true};
 }
 function bookTotalDuration(b){
   let t=0; for(const p of b.parts) t += (p.duration||0); return t;
 }
 function bookRemainingLabel(b){
+  if(b.finished) return 'Finished';
+  if(!allChapterLengthsKnown(b)){
+    if(b.parts.length<=1) return '';
+    const pi = (b.position&&b.position.part)||0;
+    return bookProgressFraction(b)>0.001 ? 'Chapter '+(pi+1)+' of '+b.parts.length : pluralize(b.parts.length,'chapter');
+  }
   const total = bookTotalDuration(b);
-  if(!total) return b.parts.length>1 ? pluralize(b.parts.length,'chapter') : '';
   const frac = bookProgressFraction(b);
   const remain = total*(1-frac);
   if(b.finished || remain < 30) return 'Finished';
@@ -7494,7 +7576,9 @@ function renderBooks(){
   const el = $('booksBody');
   const hasFolder = state.usingBooksFolder || state.booksDirHandle || state.books.size>0;
   let html = '<div class="books-actions"><button class="btn-primary" id="booksPickBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>'
-    + (state.books.size? 'Add / rescan audiobook folder' : 'Choose audiobook folder') + '</button></div>';
+    + (state.books.size? 'Add / rescan audiobook folder' : 'Choose audiobook folder') + '</button>'
+    + '<button class="btn-ghost" id="booksReadBtn" style="margin-top:12px;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/></svg>'
+    + 'Books Read This Year \u00b7 '+readThisYearCount()+'</button></div>';
 
   if(state.books.size===0){
     html += '<div class="empty" style="min-height:50vh;"><div class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></div>'
@@ -7531,32 +7615,117 @@ function lazyBookCovers(container){
 }
 
 const bookCoverCache = new Map(); // bookId -> url|null
+/* v3.9.0 cover lookup, in order:
+   1. A copy saved on the phone from an earlier lookup (instant, and works
+      before folder access is granted, e.g. right after the app opens).
+   2. An image file in the book's folder (cover.jpg, folder.png, ...).
+   3. Art embedded in the first two chapter files: ID3 art in mp3, and the
+      cover stored inside m4b/m4a/mp4 files, the usual audiobook format,
+      which wasn't read at all before.
+   A cover found in 2 or 3 is saved for next time. */
 async function bookCoverUrl(b){
   if(bookCoverCache.has(b.id)) return bookCoverCache.get(b.id);
-  let url = null;
+  let url = null, source = '';
   try{
-    // 1) image file in the book's folder
-    const blob = await findBookFolderImage(b.folder);
-    if(blob){ url = URL.createObjectURL(blob); }
-    else {
-      // 2) embedded art in the first part (mp3)
-      const p0 = b.parts[0];
-      if(p0 && extOf(p0.name)==='mp3'){
-        let file = p0.file;
-        if(!file && p0.handle){ try{ file = await p0.handle.getFile(); }catch(e){} }
-        if(!file && state.booksDirHandle){ const fh = await walkPath(state.booksDirHandle, p0.path); if(fh){ try{ file = await fh.getFile(); }catch(e){} } }
-        if(file){
-          let head = await readHead(file, 96*1024);
-          const declared = id3DeclaredSize(head);
-          if(declared>head.byteLength && declared<3*1024*1024) head = await readHead(file, declared+16);
-          const art = parseArt(head);
-          if(art && art.blob) url = URL.createObjectURL(art.blob);
-        }
+    const stored = await withTimeout(DB.get('bookCover:'+b.id), FS_TIMEOUT.db, 'stored cover');
+    if(stored && stored.bytes && stored.bytes.byteLength>0){ url = URL.createObjectURL(new Blob([stored.bytes], {type: stored.type||'image/jpeg'})); source = 'saved copy'; }
+  }catch(e){}
+  if(!url){
+    let blob = null;
+    try{ blob = await findBookFolderImage(b.folder); if(blob) source = 'folder image'; }catch(e){}
+    if(!blob){
+      for(const part of b.parts.slice(0,2)){
+        try{
+          const ext = extOf(part.name||part.path||'');
+          if(!['mp3','m4b','m4a','mp4','aac'].includes(ext)) continue;
+          let file = part.file;
+          if(!file && part.handle){ try{ file = await withTimeout(part.handle.getFile(), FS_TIMEOUT.staleHandle, 'cover getFile'); }catch(e){} }
+          if(!file && state.booksDirHandle){ try{ const fh = await withTimeout(walkPath(state.booksDirHandle, part.path), FS_TIMEOUT.walk, 'cover walk'); if(fh) file = await withTimeout(fh.getFile(), FS_TIMEOUT.getFile, 'cover getFile'); }catch(e){} }
+          if(!file) continue;
+          if(ext==='mp3'){
+            let head = await readHead(file, 96*1024);
+            const declared = id3DeclaredSize(head);
+            if(declared>head.byteLength && declared<3*1024*1024) head = await readHead(file, declared+16);
+            const art = parseArt(head);
+            if(art && art.blob){ blob = art.blob; source = 'embedded mp3 art'; }
+          }else{
+            const c = await findMp4Cover(file);
+            if(c){ blob = c; source = 'embedded '+ext+' art'; }
+          }
+          if(blob) break;
+        }catch(e){}
       }
     }
-  }catch(e){}
+    if(blob){
+      url = URL.createObjectURL(blob);
+      if(blob.size < 3*1024*1024){ const t = blob.type; blob.arrayBuffer().then(buf=>DB.set('bookCover:'+b.id, {type:t, bytes:buf})).catch(()=>{}); }
+    }
+  }
   bookCoverCache.set(b.id, url);
+  if(url) Log.info('Cover for "'+b.title+'": '+source);
   return url;
+}
+/* Cover art stored inside an MP4-family file (m4b, m4a, mp4): the image
+   sits in moov > udta > meta > ilst > covr > data (or moov > meta > ...).
+   Large audiobooks often keep moov at the END of the file, so the top-level
+   boxes are walked by reading just their 16-byte headers. */
+async function findMp4Cover(file){
+  try{
+    const size = file.size;
+    let off = 0, moov = null;
+    for(let i=0;i<200 && off+8<=size;i++){
+      const hb = new Uint8Array(await file.slice(off, Math.min(size, off+16)).arrayBuffer());
+      if(hb.length<8) break;
+      const dv = new DataView(hb.buffer, hb.byteOffset, hb.byteLength);
+      let boxSize = dv.getUint32(0), hdr = 8;
+      const type = String.fromCharCode(hb[4],hb[5],hb[6],hb[7]);
+      if(boxSize===1){ if(hb.length<16) break; boxSize = Number(dv.getBigUint64(8)); hdr = 16; }
+      else if(boxSize===0){ boxSize = size-off; }
+      if(boxSize<hdr) break;
+      if(type==='moov'){
+        if(boxSize > 48*1024*1024) return null;
+        moov = new Uint8Array(await file.slice(off+hdr, off+boxSize).arrayBuffer());
+        break;
+      }
+      off += boxSize;
+    }
+    if(!moov) return null;
+    const covr = mp4FindPath(moov, 0, moov.length, ['udta','meta','ilst','covr']) || mp4FindPath(moov, 0, moov.length, ['meta','ilst','covr']);
+    if(!covr) return null;
+    const data = mp4FindPath(moov, covr.start, covr.end, ['data']);
+    if(!data || data.end-data.start <= 8) return null;
+    const img = moov.slice(data.start+8, data.end); // skip 4-byte type + 4-byte locale
+    const mime = (img[0]===0x89 && img[1]===0x50) ? 'image/png' : 'image/jpeg';
+    return new Blob([img], {type:mime});
+  }catch(e){ return null; }
+}
+function mp4FindPath(u8, start, end, path){
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  let off = start;
+  while(off+8 <= end){
+    let boxSize = dv.getUint32(off), hdr = 8;
+    const type = String.fromCharCode(u8[off+4],u8[off+5],u8[off+6],u8[off+7]);
+    if(boxSize===1){ if(off+16>end) return null; boxSize = Number(dv.getBigUint64(off+8)); hdr = 16; }
+    else if(boxSize===0){ boxSize = end-off; }
+    if(boxSize<hdr || off+boxSize>end) return null;
+    if(type===path[0]){
+      const payload = off+hdr+(type==='meta'?4:0); // meta is a "full box": 4 extra bytes
+      if(path.length===1) return {start: off+hdr, end: off+boxSize};
+      const r = mp4FindPath(u8, payload, off+boxSize, path.slice(1));
+      if(r) return r;
+    }
+    off += boxSize;
+  }
+  return null;
+}
+/* Show a book's cover without competing with a chapter that's just starting
+   (v3.5.8 found that reading the file the decoder is opening, in the same
+   instant, garbles playback start). Covers already known show at once. */
+let lastChapterStartAt = 0;
+function withBookCover(b, apply){
+  const run = ()=>bookCoverUrl(b).then(apply).catch(()=>{});
+  if(bookCoverCache.has(b.id) || Date.now()-lastChapterStartAt > 2000) run();
+  else setTimeout(run, 1500);
 }
 async function findBookFolderImage(folder){
   if(!state.booksDirHandle) return null;
@@ -7579,7 +7748,7 @@ async function fileForPart(part){
   if(part.file){
     try{ await part.file.slice(0,0).arrayBuffer(); return part.file; }catch(e){}
   }
-  const stuck = (e)=>{ if(e && e.name==='FsTimeoutError'){ Log.error('AUDIOBOOK FOLDER ACCESS STUCK: '+e.message+' \u2014 re-pick the audiobook folder from Playlists \u2192 Audiobooks.'); return true; } return false; };
+  const stuck = (e)=>{ if(e && e.name==='FsTimeoutError'){ Log.error('AUDIOBOOK FOLDER ACCESS STUCK: '+e.message+' \u2014 re-pick the audiobook folder from the Audiobooks tab.'); return true; } return false; };
   if(state.booksDirHandle && typeof state.booksDirHandle.queryPermission==='function'){
     try{
       let perm = await withTimeout(state.booksDirHandle.queryPermission({mode:'read'}), FS_TIMEOUT.query, 'audiobook folder queryPermission');
@@ -7598,10 +7767,23 @@ async function fileForPart(part){
 /* ---- playback ---- */
 let pendingBookSeek = null; // seconds to seek to once metadata is ready
 
-async function playBook(bookId){
+async function playBook(bookId, opts){
+  opts = opts || {};
   const b = state.books.get(bookId); if(!b || !b.parts.length) return;
+  // Already the loaded book: just carry on from where it is.
+  if(state.mode==='book' && state.currentBookId===bookId && bookIsLoaded()){
+    if(opts.openPlayer!==false) openBookPlayer();
+    if(audio.paused){ pendingResumeReason='user pressed play (audiobook)'; audio.play().catch(()=>{}); }
+    return;
+  }
+  // Switching away from another loaded book: save where it stopped first.
+  if(state.mode==='book' && state.currentBookId && state.currentBookId!==bookId && bookIsLoaded()){
+    saveBookProgress(true);
+    recordBookStop(state.currentBookId, 'Switched to another book');
+  }
   state.mode = 'book';
   state.currentBookId = bookId;
+  ensureLogEntry(b);
   // if finished, restart from the beginning
   let part = b.position.part||0, time = b.position.time||0;
   if(b.finished){ part=0; time=0; b.finished=false; }
@@ -7611,7 +7793,7 @@ async function playBook(bookId){
   b.lastPlayedAt = Date.now();
   rebuildBooksOrder();
   saveBooks();
-  openBookPlayer();
+  if(opts.openPlayer!==false) openBookPlayer();
 }
 async function playBookPart(partIndex, seekTime, autoplay){
   const b = state.books.get(state.currentBookId); if(!b) return;
@@ -7644,8 +7826,10 @@ async function playBookPart(partIndex, seekTime, autoplay){
   try{ standbyAudio.load(); }catch(e){}
   logTrackDriftSummary('chapter replaced');
   pendingBookSeek = seekTime||0;
+  lastChapterStartAt = Date.now();
   const outgoingBookEl = audio;
   swapAudioElements();
+  loadedBookPartKey = state.currentBookId+'#'+partIndex;
   resetDriftAccounting();
   audio.playbackRate = state.bookSpeed;
   intentionalPause = false;
@@ -7673,7 +7857,9 @@ function onBookMetadata(){
     part.duration = audio.duration;
   }
   if(pendingBookSeek!=null && isFinite(audio.duration)){
-    try{ audio.currentTime = Math.min(pendingBookSeek, Math.max(0,(audio.duration||0)-1)); }catch(e){}
+    const target = Math.min(pendingBookSeek, Math.max(0,(audio.duration||0)-1));
+    try{ audio.currentTime = target; }catch(e){}
+    if(target>0) Log.info('Audiobook resumed at chapter '+(state.currentPart+1)+', '+fmtTime(target)+' ('+target.toFixed(2)+'s)');
     pendingBookSeek = null;
   }
   renderBookPlayer();
@@ -7681,6 +7867,24 @@ function onBookMetadata(){
 }
 function bookOnEnded(){
   const b = state.books.get(state.currentBookId); if(!b) return;
+  // v3.9.0: the "Chapter" sleep option. Before, the chapter-end handler went
+  // straight to the next chapter and never checked the sleep timer, so the
+  // book kept playing. Now it stops here, set to start the next chapter.
+  if(sleepEndOfTrack && state.currentPart+1 < b.parts.length){
+    clearSleep();
+    state.currentPart = state.currentPart+1;
+    b.position = {part: state.currentPart, time: 0};
+    b.positionAt = Date.now();
+    loadedBookPartKey = null;   // next play loads the new chapter
+    state.playing = false;
+    recordBookStop(b.id, 'Sleep timer (end of chapter)');
+    writeResumeRecord({playing:false});
+    saveBooksNow();
+    Log.info('Sleep timer: stopped "'+b.title+'" at the end of chapter '+state.currentPart);
+    const st = $('bpSleepTxt'); if(st) st.textContent = 'Sleep';
+    updatePlayButtons(); updateBookMini(); renderBookPlayer();
+    return;
+  }
   // mark this part done and advance
   if(state.currentPart+1 < b.parts.length){
     Log.info('Audiobook "'+b.title+'" advancing to chapter '+(state.currentPart+2));
@@ -7692,9 +7896,16 @@ function bookOnEnded(){
 function bookFinished(){
   const b = state.books.get(state.currentBookId); if(!b) return;
   b.finished = true;
+  const e = ensureLogEntry(b);
+  e.percent = 100; e.percentEstimated = false;
+  e.finishedAt = Date.now();
+  if(!e.readAt) e.readAt = e.finishedAt;
+  recordBookStop(b.id, 'Finished the book');
   b.position = {part:0, time:0};
+  b.positionAt = Date.now();
   state.playing = false;
-  saveBooks();
+  writeResumeRecord({playing:false});
+  saveBooksNow();
   updatePlayButtons();
   renderBookPlayer();
   if(state.view==='books') renderBooks();
@@ -7702,7 +7913,10 @@ function bookFinished(){
   toastDone('Finished “'+b.title+'”');
 }
 function bookSkip(delta){
-  if(state.mode!=='book') return;
+  if(state.mode!=='book' || !bookIsLoaded()) return;
+  // Chapter still opening: move the spot it will jump to instead of
+  // skipping from the 0:00 the player reports until then.
+  if(pendingBookSeek != null){ pendingBookSeek = Math.max(0, pendingBookSeek + delta); saveBookProgress(true); return; }
   let t = (audio.currentTime||0) + delta;
   const dur = audio.duration||0;
   if(t < 0){
@@ -7726,14 +7940,28 @@ function bookChapter(dir){
   if(ni<0 || ni>=b.parts.length) return;
   playBookPart(ni, 0, true);
 }
+/* Records where the loaded book is right now. Only ever reads the audio
+   element while that element really holds this book's chapter (bookIsLoaded),
+   and while a resume seek is still pending it records the seek target, never
+   the 0:00 the element briefly reports before the seek lands. */
 function saveBookProgress(force){
+  if(state.mode!=='book' || !bookIsLoaded()) return;
   const b = state.books.get(state.currentBookId); if(!b) return;
-  b.position = {part: state.currentPart, time: audio.currentTime||0};
-  if(force){ saveBooks(); }
+  b.position = bookPositionNow();
+  b.positionAt = Date.now();
+  touchReadingLog(b);
+  writeResumeRecord();
+  if(force){ saveBooksNow(); saveReadingLogNow(); }
 }
-let lastBookSaveT = 0;
+let lastBookSaveT = 0, lastBookFullSaveT = 0;
 function updateBookProgress(){
-  const d = audio.duration||0, c = audio.currentTime||0;
+  const loaded = bookIsLoaded();
+  const bk = state.books.get(state.currentBookId);
+  const curPart = bk && bk.parts[state.currentPart];
+  // Before the book is loaded (e.g. just after the app opened), show the
+  // saved spot rather than an empty 0:00.
+  const d = loaded ? (audio.duration||0) : ((curPart && curPart.duration) || 0);
+  const c = loaded ? (audio.currentTime||0) : ((bk && bk.position && bk.position.time) || 0);
   const pct = d? (c/d*100):0;
   const sf = $('bpSeekFill'), sk = $('bpSeekKnob');
   if(sf) sf.style.width = pct+'%';
@@ -7743,20 +7971,31 @@ function updateBookProgress(){
   // remaining across whole book
   const b = state.books.get(state.currentBookId);
   if(b){
-    const total = bookTotalDuration(b);
-    if(total){
+    const r = $('bpRemain');
+    if(allChapterLengthsKnown(b)){
+      const total = bookTotalDuration(b);
       let elapsed=0; for(let i=0;i<state.currentPart;i++) elapsed += (b.parts[i].duration||0);
       elapsed += c;
       const rem = Math.max(0, total-elapsed);
-      const r = $('bpRemain'); if(r) r.textContent = fmtLong(rem)+' left in book';
+      if(r) r.textContent = fmtLong(rem)+' left in book';
+    }else if(r){
+      r.textContent = b.parts.length>1 ? 'Chapter '+(state.currentPart+1)+' of '+b.parts.length : '';
     }
   }
   // mini bar progress
   $('miniProg').style.width = pct+'%';
-  // throttled position save (every ~5s of playback)
+  if(!loaded) return;
+  // v3.9.0: position is recorded every second (it was every 5s), and the
+  // full library every 5s. This runs off the audio's own progress updates,
+  // which keep coming while the app is in the background.
   const now = Date.now();
-  if(now - lastBookSaveT > 5000){ lastBookSaveT = now; saveBookProgress(false); saveBooks(); }
-  if('mediaSession' in navigator && d){ try{ navigator.mediaSession.setPositionState({duration:d, position:c, playbackRate:audio.playbackRate||1}); }catch(e){} }
+  // Every progress update (about 4 times a second) refreshes the quick
+  // synchronous copy, so even a sudden kill loses well under a second.
+  if(b && pendingBookSeek == null){ b.position = bookPositionNow(); b.positionAt = now; writeResumeRecord(null, true); }
+  if(now - lastBookSaveT > 1000){ lastBookSaveT = now; saveBookProgress(false); }
+  if(now - lastBookFullSaveT > 5000){ lastBookFullSaveT = now; saveBooks(); saveReadingLogNow(); }
+  if(b && !b._durProbeStarted && c > 10 && !allChapterLengthsKnown(b)) probeBookDurations(b);
+  if('mediaSession' in navigator && d){ try{ navigator.mediaSession.setPositionState({duration:d, position:Math.min(c,d), playbackRate:audio.playbackRate||1}); }catch(e){} }
 }
 function updateBookMini(){
   const b = state.books.get(state.currentBookId);
@@ -7767,7 +8006,8 @@ function updateBookMini(){
   $('miniSub').textContent = b.author || (b.parts.length>1? 'Chapter '+(state.currentPart+1) : 'Audiobook');
   // swap mini next icon to a +30s glyph while in book mode
   $('miniNext').innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m13 4 5 5-5 5"/><path d="M18 9H9a6 6 0 1 0 0 12h6"/></svg>';
-  bookCoverUrl(b).then(url=>{
+  withBookCover(b, url=>{
+    if(state.mode!=='book' || state.currentBookId!==b.id) return;
     const ma = $('miniArt');
     if(url){ ma.innerHTML=''; const i=new Image(); i.src=url; ma.appendChild(i); }
     else ma.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>';
@@ -7778,6 +8018,8 @@ function updateBookMediaSession(){
   const b = state.books.get(state.currentBookId); if(!b) return;
   try{
     const meta = { title:b.title, artist:b.author||'Audiobook', album: b.parts.length>1? 'Chapter '+(state.currentPart+1) : '' };
+    const coverUrl = bookCoverCache.get(b.id);
+    if(coverUrl) meta.artwork = [{src:coverUrl, sizes:'512x512'}];
     navigator.mediaSession.metadata = new MediaMetadata(meta);
     navigator.mediaSession.setActionHandler('play', ()=>{ handleExternalPlayRequest(); });
     navigator.mediaSession.setActionHandler('pause', ()=>{ Log.info('MediaSession: pause action received (lock screen / headset / etc.)'); noteExternalPause(); requestPause('MediaSession pause action (lock screen / headset / etc.)'); saveBookProgress(true); });
@@ -7809,9 +8051,14 @@ function renderBookPlayer(){
   $('bpPrevChap').classList.toggle('disabled', state.currentPart<=0);
   $('bpNextChap').classList.toggle('disabled', state.currentPart>=b.parts.length-1);
   // cover
-  bookCoverUrl(b).then(url=>{
+  withBookCover(b, url=>{
+    if(state.currentBookId!==b.id) return;
     const cov = $('bpCover'), bg = $('bpBg');
-    if(url){ cov.innerHTML=''; const i=new Image(); i.src=url; cov.appendChild(i); bg.innerHTML=''; const i2=new Image(); i2.src=url; bg.appendChild(i2); }
+    if(url){
+      cov.innerHTML=''; const i=new Image(); i.src=url; cov.appendChild(i); bg.innerHTML=''; const i2=new Image(); i2.src=url; bg.appendChild(i2);
+      // Put the cover on the lock screen / notification too, once known.
+      if(state.mode==='book' && bookIsLoaded() && !b._mediaArtSet){ b._mediaArtSet = true; updateBookMediaSession(); }
+    }
     else { cov.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>'; bg.innerHTML=''; }
   });
   updateBookProgress();
@@ -7857,14 +8104,15 @@ function openBookSleepSheet(){
 }
 
 function wireAudiobooks(){
-  $('booksBack').addEventListener('click', ()=>switchView('playlists'));
   // delegated clicks inside the books list (pick button + book rows)
   $('booksBody').addEventListener('click', (e)=>{
     if(e.target.closest('#booksPickBtn')){ pickBooksFolder(); return; }
+    if(e.target.closest('#booksReadBtn')){ openReadLog(); return; }
     const row = e.target.closest('[data-book]');
     if(row){ playBook(row.getAttribute('data-book')); }
   });
   $('booksFolderInput').addEventListener('change', e=>{ handleBooksInput(e.target.files); e.target.value=''; });
+  wireReadLog();
 
   // book player transport
   $('bpBack').addEventListener('click', closeBookPlayer);
@@ -7879,7 +8127,7 @@ function wireAudiobooks(){
   bindDrag($('bpSeekTrack'), (clientX)=>{
     const t=$('bpSeekTrack').getBoundingClientRect();
     let pct=(clientX-t.left)/t.width; pct=Math.max(0,Math.min(1,pct));
-    if(audio.duration){ audio.currentTime = pct*audio.duration; saveBookProgress(true); updateBookProgress(); }
+    if(state.mode==='book' && bookIsLoaded() && audio.duration){ audio.currentTime = pct*audio.duration; pendingBookSeek = null; saveBookProgress(true); updateBookProgress(); }
   });
 
   // chapter / speed / sleep sheet clicks
@@ -7888,9 +8136,388 @@ function wireAudiobooks(){
   $('bookSleepOpts').addEventListener('click', e=>{ const b=e.target.closest('[data-bsleep]'); if(!b) return; const v=parseInt(b.getAttribute('data-bsleep'),10); setSleep(v===-1?-1:v); $('bpSleepTxt').textContent = v===0?'Sleep':(v===-1?'Chapter':v+'m'); closeSheet(); });
 }
 
-/* save book progress when app is hidden/closed */
-document.addEventListener('visibilitychange', ()=>{ if(document.hidden && state.mode==='book'){ saveBookProgress(true); } });
-window.addEventListener('pagehide', ()=>{ if(state.mode==='book') saveBookProgress(true); });
+/* ============================================================================
+   AUDIOBOOK RESUME, STOP LOG AND READING LOG (v3.9.0)
+
+   Resume position is written in two places:
+   - localStorage, which is written synchronously: once the call returns,
+     the value is stored, so it survives the app being killed a moment later.
+   - IndexedDB, as a second copy.
+   While a book plays it's written every second (driven by the audio's own
+   progress updates, which keep coming in the background), and immediately
+   on every pause, chapter change, skip, seek, switch to music, switch to
+   another book, app hide, app close and browser freeze. On launch the newest
+   copy wins.
+
+   If the app is killed with no warning while a book is playing (swiped away
+   from recents, or Android reclaiming memory), no code gets to run. The
+   last once-a-second save is then the stop point, and the next launch
+   records the stop as "App closed while playing" at that time.
+============================================================================ */
+let loadedBookPartKey = null;   // "<bookId>#<part>" actually loaded in the audio element
+const RESUME_LS_KEY = 'reel.resume';
+const LOG_LS_KEY = 'reel.readingLog';
+let readingLog = {};            // bookId -> entry; survives books being removed from the library
+
+function bookIsLoaded(){
+  return !!(state.currentBookId && loadedBookPartKey === state.currentBookId+'#'+state.currentPart);
+}
+function bookPositionNow(){
+  if(pendingBookSeek != null) return {part: state.currentPart, time: pendingBookSeek};
+  return {part: state.currentPart, time: audio.currentTime||0};
+}
+function lsSet(key, val){ try{ localStorage.setItem(key, JSON.stringify(val)); return true; }catch(e){ return false; } }
+function lsGet(key){ try{ const v = localStorage.getItem(key); return v ? JSON.parse(v) : null; }catch(e){ return null; } }
+
+function writeResumeRecord(over, quick){
+  const b = state.books.get(state.currentBookId);
+  const rec = {
+    mode: state.mode,
+    bookId: state.currentBookId || null,
+    title: b ? b.title : '',
+    part: b && b.position ? (b.position.part||0) : 0,
+    time: b && b.position ? (b.position.time||0) : 0,
+    at: Date.now(),
+    playing: state.mode==='book' && bookIsLoaded() && !audio.paused,
+  };
+  if(over) Object.assign(rec, over);
+  lsSet(RESUME_LS_KEY, rec);
+  if(!quick){ try{ DB.set('bookResume', rec).catch(()=>{}); }catch(e){} }
+  return rec;
+}
+
+/* ---- reading log ---- */
+function ensureLogEntry(b, startedAt, estimatedStart){
+  let e = readingLog[b.id];
+  if(!e){
+    e = readingLog[b.id] = {
+      id:b.id, title:b.title, author:b.author||'',
+      startedAt: startedAt || Date.now(), startedEstimated: !!estimatedStart,
+      readAt:null, finishedAt:null, percent:0, percentEstimated:true,
+      lastStoppedAt:null, lastStopReason:'', lastPlayedAt:null,
+      position:{part:0,time:0}, chapters:b.parts.length,
+    };
+    if(!estimatedStart){ Log.info('Reading log: started "'+b.title+'"'); saveReadingLogNow(); }
+  }else{
+    if(b.title) e.title = b.title;
+    if(b.author) e.author = b.author;
+    e.chapters = b.parts.length;
+  }
+  return e;
+}
+function touchReadingLog(b){
+  const e = ensureLogEntry(b);
+  const r = computeBookPercent(b, b.position);
+  if(!e.finishedAt){ e.percent = Math.round(r.pct*10)/10; e.percentEstimated = r.estimated; }
+  e.position = {part:b.position.part||0, time:b.position.time||0};
+  if(state.mode==='book' && state.currentBookId===b.id && bookIsLoaded() && !audio.paused) e.lastPlayedAt = Date.now();
+  if(!e.readAt && r.pct >= 20){
+    e.readAt = Date.now();
+    Log.info('Reading log: "'+b.title+'" reached 20% — added to Books Read This Year');
+    toastDone('“'+b.title+'” added to Books Read This Year');
+    saveReadingLogNow();
+  }
+  return e;
+}
+function friendlyStopReason(raw){
+  const r = (raw||'').toLowerCase();
+  if(r.indexOf('mediasession')!==-1) return 'Paused from headphones or lock screen';
+  if(r.indexOf('sleep timer')!==-1) return 'Sleep timer';
+  if(r.indexOf('media-change')!==-1 || r.indexOf('media change')!==-1) return 'Stopped after a headphone or speaker change';
+  if(r.indexOf('user pressed pause')!==-1) return 'You pressed pause';
+  if(r.indexOf('deleted')!==-1) return 'File deleted';
+  return raw || 'Paused';
+}
+function recordBookStop(bookId, reason, at){
+  const b = state.books.get(bookId);
+  const e = b ? ensureLogEntry(b) : readingLog[bookId];
+  if(!e) return;
+  at = at || Date.now();
+  e.prevStop = {at:e.lastStoppedAt, reason:e.lastStopReason};
+  e.lastStoppedAt = at;
+  e.lastStopReason = reason;
+  e.lastStopExternal = /phone or headphones/i.test(reason);
+  if(b){
+    const r = computeBookPercent(b, b.position);
+    if(!e.finishedAt){ e.percent = Math.round(r.pct*10)/10; e.percentEstimated = r.estimated; }
+    e.position = {part:b.position.part||0, time:b.position.time||0};
+  }
+  saveReadingLogNow();
+  Log.info('Audiobook stopped: "'+e.title+'" at '+describeBookPosition(e)+' ('+fmtPercent(e)+') — '+reason);
+}
+function saveReadingLogNow(){
+  lsSet(LOG_LS_KEY, readingLog);
+  try{ DB.set('readingLog', readingLog).catch(()=>{}); }catch(e){}
+}
+function logEntryFreshness(e){ return Math.max(e.lastStoppedAt||0, e.lastPlayedAt||0, e.readAt||0, e.finishedAt||0, e.startedAt||0); }
+async function loadReadingLog(){
+  let fromDb = null;
+  try{ fromDb = await withTimeout(DB.get('readingLog'), FS_TIMEOUT.db, 'reading log'); }catch(e){}
+  const fromLs = lsGet(LOG_LS_KEY);
+  const merged = {};
+  for(const src of [fromDb, fromLs]){
+    if(!src || typeof src!=='object') continue;
+    for(const id of Object.keys(src)){
+      const e = src[id]; if(!e || !e.id) continue;
+      if(!merged[id] || logEntryFreshness(e) > logEntryFreshness(merged[id])) merged[id] = e;
+    }
+  }
+  readingLog = merged;
+  // Books listened to before this version get an entry too, with the best
+  // start date known (marked approximate).
+  let backfilled = 0;
+  for(const b of state.books.values()){
+    if(!readingLog[b.id] && (b.finished || bookProgressFraction(b) > 0.001)){
+      const e = ensureLogEntry(b, b.lastPlayedAt || b.addedAt, true);
+      touchReadingLog(b);
+      if(b.finished){ e.finishedAt = e.finishedAt || b.lastPlayedAt || Date.now(); e.percent = 100; e.readAt = e.readAt || e.finishedAt; }
+      backfilled++;
+    }
+  }
+  if(backfilled){ saveReadingLogNow(); }
+  Log.info('Reading log loaded: '+Object.keys(readingLog).length+' book(s)'+(backfilled?' ('+backfilled+' added from existing listening history)':''));
+}
+
+/* On launch: apply the newest saved spot, record a stop the app couldn't
+   record itself, and put the book back in the player ready to continue. */
+async function restoreBookResume(){
+  let fromDb = null;
+  try{ fromDb = await withTimeout(DB.get('bookResume'), FS_TIMEOUT.db, 'saved audiobook position'); }catch(e){}
+  const fromLs = lsGet(RESUME_LS_KEY);
+  let rec = null;
+  for(const r of [fromDb, fromLs]){ if(r && r.bookId && (!rec || (r.at||0) > (rec.at||0))) rec = r; }
+  if(!rec) return;
+  const b = state.books.get(rec.bookId);
+  if(!b){ Log.info('Saved audiobook spot is for "'+(rec.title||rec.bookId)+'", which is not in the library right now'); return; }
+  if(!b.positionAt || (rec.at||0) >= b.positionAt){
+    b.position = {part:rec.part||0, time:rec.time||0};
+    b.positionAt = rec.at||Date.now();
+  }
+  if(rec.playing){
+    // It was playing when the app went away without a chance to save a stop.
+    const e = readingLog[b.id];
+    if(!e || !e.lastStoppedAt || e.lastStoppedAt < rec.at){
+      recordBookStop(b.id, 'App closed while playing', rec.at);
+    }
+    rec.playing = false;
+    lsSet(RESUME_LS_KEY, rec);
+    try{ DB.set('bookResume', rec).catch(()=>{}); }catch(e){}
+  }
+  if(rec.mode==='book'){
+    state.mode = 'book';
+    state.currentBookId = b.id;
+    state.currentPart = b.position.part||0;
+    applyAudioSettingsToAll();
+    updateBookMini();
+    updatePlayButtons();
+    Log.info('Audiobook ready to continue: "'+b.title+'" at chapter '+(b.position.part+1)+', '+fmtTime(b.position.time)+' ('+(b.position.time||0).toFixed(2)+'s)');
+  }
+}
+
+/* Leaving the book for music: save the exact spot, log the stop, switch mode. */
+function leaveBookMode(reason){
+  if(bookIsLoaded()){
+    saveBookProgress(true);
+    recordBookStop(state.currentBookId, reason);
+  }
+  state.mode = 'music';
+  loadedBookPartKey = null;
+  writeResumeRecord({mode:'music', playing:false});
+  $('miniNext').innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>';
+}
+
+/* Every pause of a loaded book is saved and logged with its reason. A pause
+   that is undone within 3s (a phone audio hiccup the app recovers from) is
+   taken back out of the log so it doesn't show up as a stop. */
+onAudio('pause', ()=>{
+  if(state.mode!=='book' || !bookIsLoaded()) return;
+  if(audio.ended) return; // end of a chapter, not a stop
+  const raw = (Date.now()-lastRequestedPause.at < 1500) ? lastRequestedPause.reason : 'Paused by the phone or headphones';
+  lastRequestedPause = { at:0, reason:'' }; // used once
+  saveBookProgress(true);
+  recordBookStop(state.currentBookId, friendlyStopReason(raw));
+});
+onAudio('play', ()=>{
+  if(state.mode!=='book' || !bookIsLoaded()) return;
+  const e = readingLog[state.currentBookId];
+  if(e && e.lastStopExternal && e.lastStoppedAt && Date.now()-e.lastStoppedAt < 3000 && e.prevStop){
+    e.lastStoppedAt = e.prevStop.at; e.lastStopReason = e.prevStop.reason; e.lastStopExternal = false;
+  }
+  if(e) e.lastPlayedAt = Date.now();
+  writeResumeRecord();
+});
+
+function persistBookNow(why){
+  if(state.mode==='book' && bookIsLoaded()){ saveBookProgress(true); }
+}
+document.addEventListener('visibilitychange', ()=>{ if(document.hidden) persistBookNow('hidden'); });
+document.addEventListener('freeze', ()=>persistBookNow('freeze'));
+window.addEventListener('pagehide', ()=>{
+  if(state.mode==='book' && bookIsLoaded()){
+    const wasPlaying = !audio.paused;
+    saveBookProgress(true);
+    if(wasPlaying){
+      recordBookStop(state.currentBookId, 'App closed while playing');
+      writeResumeRecord({playing:false});
+    }
+  }
+});
+
+/* ---- chapter lengths, so percentages are real ----
+   A chapter's length is only known once it's loaded, so after a book has
+   played 10 seconds, the remaining chapters are measured one at a time in a
+   separate, silent player (metadata only, never the playing chapter). */
+function probeDuration(probe, file){
+  return new Promise(resolve=>{
+    const url = URL.createObjectURL(file);
+    let done = false;
+    const finish = (d)=>{
+      if(done) return; done = true;
+      probe.removeEventListener('loadedmetadata', onMeta);
+      probe.removeEventListener('error', onErr);
+      clearTimeout(timer);
+      try{ probe.removeAttribute('src'); probe.load(); }catch(e){}
+      try{ URL.revokeObjectURL(url); }catch(e){}
+      resolve(d);
+    };
+    const onMeta = ()=>finish(isFinite(probe.duration) ? probe.duration : 0);
+    const onErr = ()=>finish(0);
+    const timer = setTimeout(()=>finish(0), 6000);
+    probe.addEventListener('loadedmetadata', onMeta);
+    probe.addEventListener('error', onErr);
+    try{ probe.src = url; probe.load(); }catch(e){ finish(0); }
+  });
+}
+async function probeBookDurations(b){
+  b._durProbeStarted = true;
+  const missing = [];
+  b.parts.forEach((p,i)=>{ if(!(p.duration>0) && !(state.currentBookId===b.id && i===state.currentPart)) missing.push(i); });
+  if(!missing.length) return;
+  Log.info('Measuring '+missing.length+' chapter length(s) of "'+b.title+'" so its percentage is exact');
+  const probe = document.createElement('audio');
+  probe.preload = 'metadata';
+  let got = 0;
+  for(const i of missing){
+    try{
+      const file = await fileForPart(b.parts[i]);
+      if(!file) continue;
+      const d = await probeDuration(probe, file);
+      if(d>0){ b.parts[i].duration = d; got++; }
+    }catch(e){}
+  }
+  Log.info('Chapter lengths measured for "'+b.title+'": '+got+' of '+missing.length+(allChapterLengthsKnown(b)?' — percentage is now exact':''));
+  saveBooks();
+  if(state.currentBookId===b.id && bookIsLoaded()) saveBookProgress(false);
+}
+
+/* ---- Books Read This Year screen ---- */
+let readLogYear = new Date().getFullYear();
+function readThisYearCount(){
+  const y = new Date().getFullYear();
+  return Object.values(readingLog).filter(e=>e.readAt && new Date(e.readAt).getFullYear()===y).length;
+}
+function fmtPercent(e){ return (e.percentEstimated && e.percent<100 ? '~' : '') + (Math.round(e.percent||0)) + '%'; }
+function fmtDay(ts){ return ts ? new Date(ts).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}) : ''; }
+function fmtStamp(ts){ return ts ? new Date(ts).toLocaleString(undefined,{weekday:'short',month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'}) : ''; }
+function fmtCsvStamp(ts){
+  if(!ts) return '';
+  const d = new Date(ts), z = n=>String(n).padStart(2,'0');
+  return d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())+' '+z(d.getHours())+':'+z(d.getMinutes());
+}
+function describeBookPosition(e){
+  const pos = e.position || {part:0,time:0};
+  const t = fmtTime(pos.time||0);
+  return (e.chapters>1 ? 'chapter '+((pos.part||0)+1)+' of '+e.chapters+', ' : '')+t;
+}
+function readLogSections(year){
+  const all = Object.values(readingLog);
+  const read = all.filter(e=>e.readAt && new Date(e.readAt).getFullYear()===year).sort((a,b)=>(b.readAt||0)-(a.readAt||0));
+  const inProgress = all.filter(e=>!e.readAt).sort((a,b)=>logEntryFreshness(b)-logEntryFreshness(a));
+  return {read, inProgress};
+}
+function readLogStatus(e){
+  if(e.finishedAt) return 'Finished '+fmtDay(e.finishedAt);
+  if(e.readAt) return 'Counted as read · reached 20% on '+fmtDay(e.readAt);
+  return 'In progress · counts as read at 20%';
+}
+function readLogRowHTML(e){
+  const playingNow = state.mode==='book' && state.currentBookId===e.id && bookIsLoaded() && !audio.paused;
+  const pct = Math.max(0, Math.min(100, e.percent||0));
+  const inLib = state.books.has(e.id);
+  return '<div class="book-row rl-row" data-rl="'+esc(e.id)+'">'
+    + '<div class="book-cover" data-rl-cover="'+esc(e.id)+'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></div>'
+    + '<div class="book-main"><div class="book-title">'+esc(e.title)+'</div>'
+    + (e.author ? '<div class="book-author">'+esc(e.author)+'</div>' : '')
+    + '<div class="book-meta">'+fmtPercent(e)+' · '+esc(readLogStatus(e))+'</div>'
+    + '<div class="book-prog"><span style="width:'+pct+'%;"></span></div>'
+    + '<div class="rl-line">Started '+(e.startedEstimated?'around ':'')+esc(fmtDay(e.startedAt))+'</div>'
+    + '<div class="rl-line">'+(playingNow ? '<b class="rl-live">Playing now</b> · '+esc(describeBookPosition(e))
+        : (e.lastStoppedAt ? 'Stopped '+esc(fmtStamp(e.lastStoppedAt))+' · '+esc(e.lastStopReason||'')+'<br>at '+esc(describeBookPosition(e)) : 'Not stopped yet'))+'</div>'
+    + (inLib ? '' : '<div class="rl-line rl-dim">Not in your library right now</div>')
+    + '</div></div><div class="book-sep"></div>';
+}
+function renderReadLog(){
+  const years = new Set([new Date().getFullYear()]);
+  for(const e of Object.values(readingLog)) if(e.readAt) years.add(new Date(e.readAt).getFullYear());
+  const ys = Array.from(years).sort((a,b)=>b-a);
+  if(!years.has(readLogYear)) readLogYear = ys[0];
+  $('readLogYears').innerHTML = ys.length>1 ? ys.map(y=>'<button class="opt'+(y===readLogYear?' sel':'')+'" data-rlyear="'+y+'">'+y+'</button>').join('') : '';
+  $('readLogYears').style.display = ys.length>1 ? '' : 'none';
+  $('readLogTitle').textContent = readLogYear===new Date().getFullYear() ? 'Books Read This Year' : 'Books Read in '+readLogYear;
+  const {read, inProgress} = readLogSections(readLogYear);
+  $('readLogCount').textContent = pluralize(read.length,'book');
+  let html = '<div class="dup-group-head rl-head">Read in '+readLogYear+' · '+pluralize(read.length,'book')+'</div>';
+  html += read.length ? read.map(readLogRowHTML).join('') : '<div class="rl-empty">No books here yet. A book is counted once you’re 20% of the way through it.</div>';
+  html += '<div class="dup-group-head rl-head">Started, under 20% · '+inProgress.length+'</div>';
+  html += inProgress.length ? inProgress.map(readLogRowHTML).join('') : '<div class="rl-empty">Every book you start shows up here until it reaches 20%.</div>';
+  $('readLogList').innerHTML = html;
+  $('readLogList').querySelectorAll('[data-rl-cover]').forEach(node=>{
+    const id = node.getAttribute('data-rl-cover');
+    const b = state.books.get(id) || {id, title:(readingLog[id]||{}).title||'', folder:'', parts:[]};
+    bookCoverUrl(b).then(url=>{ if(url && node.isConnected){ const i=new Image(); i.src=url; i.onload=()=>{ node.innerHTML=''; node.appendChild(i); }; } }).catch(()=>{});
+  });
+}
+function openReadLog(){
+  if(state.mode==='book' && bookIsLoaded()) saveBookProgress(false); // show the live percentage
+  renderReadLog();
+  $('readLogView').classList.add('open');
+}
+function closeReadLog(){ $('readLogView').classList.remove('open'); if(state.view==='books') renderBooks(); }
+function csvCell(v){ const t = v==null ? '' : String(v); return /[",\n\r]/.test(t) ? '"'+t.replace(/"/g,'""')+'"' : t; }
+function buildReadLogCsv(year){
+  const {read, inProgress} = readLogSections(year);
+  const rows = [['Title','Author','Status','Progress %','Started','Reached 20%','Finished','Last stopped','Stop reason','Stopped at']];
+  const add = (e, status)=>rows.push([
+    e.title, e.author||'', status,
+    (e.percentEstimated && e.percent<100 ? '~' : '')+(Math.round((e.percent||0)*10)/10),
+    fmtCsvStamp(e.startedAt)+(e.startedEstimated?' (approx.)':''),
+    fmtCsvStamp(e.readAt), fmtCsvStamp(e.finishedAt), fmtCsvStamp(e.lastStoppedAt),
+    e.lastStopReason||'', describeBookPosition(e),
+  ]);
+  read.forEach(e=>add(e, e.finishedAt ? 'Finished' : 'Read (20%+)'));
+  inProgress.forEach(e=>add(e, 'In progress (under 20%)'));
+  // The leading byte-order mark makes spreadsheet apps read accents correctly.
+  return '﻿' + rows.map(r=>r.map(csvCell).join(',')).join('\r\n') + '\r\n';
+}
+function exportReadLog(){
+  try{
+    const csv = buildReadLogCsv(readLogYear);
+    triggerBlobDownload(new Blob([csv], {type:'text/csv'}), 'Reel-books-read-'+readLogYear+'.csv');
+    Log.info('Exported Books Read list for '+readLogYear);
+    toastDone('Saved Reel-books-read-'+readLogYear+'.csv to Downloads');
+  }catch(e){ toastDone('Couldn’t save the list', false, true); }
+}
+function wireReadLog(){
+  $('readLogDone').addEventListener('click', closeReadLog);
+  $('readLogExport').addEventListener('click', exportReadLog);
+  $('readLogYears').addEventListener('click', e=>{ const b=e.target.closest('[data-rlyear]'); if(!b) return; readLogYear = parseInt(b.getAttribute('data-rlyear'),10); renderReadLog(); });
+  $('readLogList').addEventListener('click', e=>{
+    const row = e.target.closest('[data-rl]'); if(!row) return;
+    const id = row.getAttribute('data-rl');
+    if(state.books.has(id)){ closeReadLog(); playBook(id); }
+    else toastDone('That book isn’t in your library right now', false, true);
+  });
+}
 
 boot();
 </script>

@@ -1398,8 +1398,14 @@ const state = {
   routeDiag: false,         // when true, measure AudioContext.outputLatency to detect real route changes
 };
 /* app metadata + changelog (newest first) */
-const APP_VERSION = '3.9.1';
+const APP_VERSION = '3.9.2';
 const CHANGELOG = [
+  { v:'3.9.2', date:'Dec 17, 2026', items:[
+    'Fixed (the real cause this time): sound cut out about 5 seconds into every song that started on its own with the app in the background. The log showed it song by song: at 5 seconds the app looked up the following song in your music folder, and every time that lookup ran with the app in the background the sound died; when it ran with the app open, the song played fine. The app now finds the next 40 songs (and their covers) ahead of time while the app is open, stops the moment you leave the app, and never touches the music folder while a song is playing in the background. A song that wasn\u2019t found ahead is looked up only after the current song ends.',
+    'The audio route probe (a diagnostic that kept a second, silent audio output open all the time and was shown to give meaningless readings) no longer switches itself on at launch.',
+    'Cover art for the playing song is no longer read from the music folder while the app is in the background; it appears when you open the app (and is usually found ahead of time anyway).',
+    'The log now records Previous / Next presses from headphones or the lock screen, and when Previous restarts a song from the beginning.',
+  ]},
   { v:'3.9.1', date:'Dec 16, 2026', items:[
     'Fixed: a few seconds into each new song the sound cut out completely, on Bluetooth and on wired USB-C, while the song kept running silently until pause and play were pressed. It happened when the app set up the following song in a second, standby player while the current one was playing. The app now only finds the next song\u2019s file in advance and loads it when the current song ends, so nothing is set up alongside a playing song. Songs now have a very short gap between them (about a tenth to a third of a second).',
   ]},
@@ -3025,7 +3031,7 @@ function musicFolderRepickMessage(){
   return 'Folder access is stuck \u2014 tap the folder + button at the top and pick your '+name+' folder again';
 }
 
-async function fileForSong(s){
+async function fileForSong(s, opts){
   // Every step is timed and traced, so a stuck step names itself in the log.
   const trace = [];
   const step = async (label, ms, fn)=>{
@@ -3040,7 +3046,7 @@ async function fileForSong(s){
     }
   };
   const finish = (result)=>{
-    if(trace.length) Log.info('File access for "'+s.title+'": '+trace.join(' \u2192 ')+(result?'':' \u2192 NO FILE'));
+    if(trace.length && !(opts && opts.quiet && result)) Log.info('File access for "'+s.title+'": '+trace.join(' \u2192 ')+(result?'':' \u2192 NO FILE'));
     return result;
   };
   if(s.file){
@@ -3540,7 +3546,67 @@ function maybeFireDeferredPreload(){
   preloadNextTrack();
 }
 let preloadToken = 0;
-let preparedId = null;   // v3.9.1: next song whose file has been found in advance
+let preparedId = null;
+/* v3.9.2: the next songs in line, in play order, without changing any
+   queue or shuffle state (same rules as peekNextTrackId). */
+function upcomingTrackIds(n){
+  const out = [], q = state.queue, len = q.length;
+  if(!len) return out;
+  if(state.shuffle){
+    const pos = state.shufflePos||0;
+    for(let k=1; k<=n && pos+k < state.shuffleOrder.length; k++){ const id = q[state.shuffleOrder[pos+k]]; if(id) out.push(id); }
+  }else{
+    for(let k=1; k<=n; k++){
+      let i = state.qIndex + k;
+      if(i >= len){ if(state.repeat!=='all') break; i = i % len; }
+      if(q[i]) out.push(q[i]);
+    }
+  }
+  return out;
+}
+/* Finds the files (and covers) of the next songs while the app is OPEN, so
+   nothing needs the music folder once the app is in the background. Stops
+   the moment the app is hidden. */
+const PREFETCH_COUNT = 40;
+let prefetchRunning = false, prefetchTimer = null;
+function schedulePrefetch(why, delay){
+  clearTimeout(prefetchTimer);
+  prefetchTimer = setTimeout(()=>prefetchUpcomingFiles(why), delay==null?2500:delay);
+}
+async function prefetchUpcomingFiles(why){
+  if(prefetchRunning || document.hidden || state.mode==='book' || musicFolderBroken) return;
+  const ids = upcomingTrackIds(PREFETCH_COUNT);
+  if(!ids.length) return;
+  prefetchRunning = true;
+  const t0 = Date.now();
+  let found = 0, already = 0, failed = 0, covers = 0, stopped = false;
+  try{
+    for(const id of ids){
+      if(document.hidden || state.mode==='book'){ stopped = true; break; }
+      const s = state.library.get(id);
+      if(!s || isWmaFile(s.name || s.path)) continue;
+      if(s.file){ already++; }
+      else{
+        let f = null;
+        try{ f = await fileForSong(s, {quiet:true}); }catch(e){}
+        if(f) found++; else { failed++; continue; }
+      }
+      if(document.hidden){ stopped = true; break; }
+      if(!artUrlCache.has(id) && !artNegative.has(id)){
+        try{ if(await withTimeout(getArtUrl(id), FS_TIMEOUT.walk, 'cover lookup')) covers++; }catch(e){}
+      }
+    }
+  }finally{ prefetchRunning = false; }
+  if(found || failed || stopped || covers){
+    Log.info('Found the next songs ahead of time ('+why+'): '+found+' newly found, '+already+' already known'
+      +(covers?', '+covers+' cover(s)':'')+(failed?', '+failed+' not found':'')+' in '+(Date.now()-t0)+'ms'
+      +(stopped?' \u2014 stopped because the app went to the background':''));
+  }
+}
+document.addEventListener('visibilitychange', ()=>{
+  if(!document.hidden && state.queue.length && state.mode!=='book') schedulePrefetch('app opened', 1500);
+  if(!document.hidden && pendingNowArtId && pendingNowArtId===state.currentId){ const id = pendingNowArtId; pendingNowArtId = null; setNowArt(id); }
+});   // v3.9.1: next song whose file has been found in advance
 async function preloadNextTrack(){
   // Skipping tracks quickly can otherwise leave two preloads racing to own
   // the same standby element; the newest wins and older ones bail out.
@@ -3573,6 +3639,22 @@ async function preloadNextTrack(){
        playing is what disturbs the phone's audio output, so it no longer
        happens. The cost is a short gap between songs (about 0.1-0.3s,
        logged as load-to-play), instead of none. */
+    /* v3.9.2: never touch the music folder while a song plays with the app
+       in the background. A Dec 17 log lined it up song by song: every song
+       that went silent ~5s in had this lookup run at that moment with the
+       app in the background; songs whose lookup ran with the app open
+       played fine. Files are now found ahead of time while the app is open
+       (prefetchUpcomingFiles). A song that wasn't found ahead is looked up
+       when the current song ends, never during it. */
+    if(document.hidden){
+      if(s.file){
+        preparedId = nextId;
+        Log.info('Next song ready: "'+s.title+'" (found earlier while the app was open \u2014 no folder access needed)');
+      }else{
+        Log.info('Next song "'+s.title+'" wasn\u2019t found ahead of time. It will be looked up when this song ends (no folder access while a song plays in the background).');
+      }
+      return;
+    }
     const t0 = Date.now();
     const file = await fileForSong(s);
     if(myToken !== preloadToken) return;
@@ -3707,6 +3789,7 @@ async function playSong(id){
   // seconds. timeupdate comes from the media pipeline, so this still fires
   // while backgrounded, unlike a timer.
   preloadArmedForId = id;
+  if(!document.hidden) schedulePrefetch('song started', 2500);
 }
 
 function setQueue(ids, startIndex){
@@ -3762,7 +3845,7 @@ function nextTrack(auto){
   }
 }
 function prevTrack(){
-  if(audio.currentTime>3){ audio.currentTime=0; return; }
+  if(audio.currentTime>3){ Log.info('Previous pressed '+fmtTime(audio.currentTime)+' into the song \u2014 restarting it from the beginning'); audio.currentTime=0; return; }
   if(state.queue.length===0) return;
   if(state.shuffle){
     state.shufflePos = Math.max(0,(state.shufflePos||0)-1);
@@ -5083,6 +5166,7 @@ function updateNowPlaying(){
    that point, not the initial fill itself. */
 const ART_LOAD_DELAY_MS = 500;
 let nowArtTimer = null;
+let pendingNowArtId = null;
 /* Confirmed root cause (v3.5.8) of the intermittent garbled/stuttery
    track-start reports: getArtUrl() below — when a song's art isn't
    cached yet — re-opens the SAME file the decoder is actively reading
@@ -5105,6 +5189,9 @@ function scheduleNowArt(id){
     setNowArt(id);
     return;
   }
+  // v3.9.2: in the background, wait until the app is opened (covers for
+  // upcoming songs are normally found ahead of time anyway).
+  if(document.hidden){ pendingNowArtId = id; return; }
   nowArtTimer = setTimeout(()=>{
     if(state.currentId !== id) return; // track changed again before this fired — skip, don't show stale art
     setNowArt(id);
@@ -5135,8 +5222,8 @@ function updateMediaSession(s){
     navigator.mediaSession.metadata = new MediaMetadata(meta);
     navigator.mediaSession.setActionHandler('play', ()=>{ handleExternalPlayRequest(); });
     navigator.mediaSession.setActionHandler('pause', ()=>{ Log.info('MediaSession: pause action received (lock screen / headset / etc.)'); noteExternalPause(); requestPause('MediaSession pause action (lock screen / headset / etc.)'); });
-    navigator.mediaSession.setActionHandler('previoustrack', ()=>prevTrack());
-    navigator.mediaSession.setActionHandler('nexttrack', ()=>nextTrack(false));
+    navigator.mediaSession.setActionHandler('previoustrack', ()=>{ Log.info('MediaSession: previous-track action received (headphones / lock screen)'); prevTrack(); });
+    navigator.mediaSession.setActionHandler('nexttrack', ()=>{ Log.info('MediaSession: next-track action received (headphones / lock screen)'); nextTrack(false); });
     navigator.mediaSession.setActionHandler('seekto', (d)=>{ if(d.seekTime!=null) audio.currentTime=d.seekTime; });
     if(!mediaSessionConfirmedOnce){
       mediaSessionConfirmedOnce = true;
@@ -6724,7 +6811,11 @@ async function boot(){
       if(typeof prefs.eqEnabled==='boolean') state.eqEnabled = prefs.eqEnabled;
       if(Array.isArray(prefs.eqGains) && prefs.eqGains.length===6) state.eqGains = prefs.eqGains.slice();
       if(typeof prefs.stopOnMediaChange==='boolean') state.stopOnMediaChange = prefs.stopOnMediaChange;
-      if(typeof prefs.routeDiag==='boolean') state.routeDiag = prefs.routeDiag;
+      // v3.9.2: the route probe kept a second, silent audio output open the
+      // whole time and its readings were shown to be meaningless on this
+      // phone. It no longer comes back on by itself at launch.
+      if(prefs.routeDiag === true) Log.info('Audio route probe left off (it kept a second audio output open; turn it on in Settings only for a specific test)');
+      state.routeDiag = false;
       if(Array.isArray(prefs.favorites)) state.favorites = prefs.favorites.slice();
       if(Array.isArray(prefs.recent)) state.recent = prefs.recent.slice();
     }

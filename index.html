@@ -1399,8 +1399,13 @@ const state = {
   routeDiag: false,         // when true, measure AudioContext.outputLatency to detect real route changes
 };
 /* app metadata + changelog (newest first) */
-const APP_VERSION = '3.9.3';
+const APP_VERSION = '3.9.4';
 const CHANGELOG = [
+  { v:'3.9.4', date:'Dec 18, 2026', items:[
+    'Another fix for sound dying in songs that start while the app is in the background ("Fun To Be Had" lost its sound even with the shared output running and the song\u2019s position moving normally). Between songs nothing plays for a moment, so the phone decides the app has stopped playing music; when the next song starts, the app has to ask Android for permission to play sound again, and Android refuses or mutes that request from an app in the background. That is why pressing play on the headphones or opening the app brings the sound back. Now a silent background track (inaudible, about -90dB) plays continuously alongside the music, so the app never stops playing between songs and never has to ask again. It pauses a few seconds after you pause or the queue runs out, and comes back with the music. Part of "Steady background playback" in Settings \u2192 Playback.',
+    'Checked the audiobook changes (v3.9.0) line by line for effects on music: none of that code runs while music is playing.',
+    'Every log line now also shows the background track\u2019s state (anchor=playing / paused).',
+  ]},
   { v:'3.9.3', date:'Dec 18, 2026', items:[
     'New fix for sound dying a few seconds into songs that start while the app is in the background. The Dec 18 log ruled out the folder lookup: songs found ahead of time still went quiet. What all the failing songs share is that they started with the app in the background, and on Android Chrome each new song opens its own audio output, which goes badly in the background. Now all songs play through one shared audio output, opened the first time a song plays with the app open and kept for the whole session, so a song changing in the background feeds an output that is already running. Called "Steady audio output" in Settings \u2192 Playback (on by default).',
     'If the browser ever suspends that output, the app now sees it, logs it ("AUDIO OUTPUT SUSPENDED"), and restarts it, checking every 2 seconds while a song plays. Every log line also shows which output is in use and its state (output=shared:running).',
@@ -4901,6 +4906,7 @@ function audioDiag(){
       +' out='+out
       +' t='+t+'/'+dStr+' buf='+buf+' err='+err
       +' output='+(eqCtx ? 'shared:'+eqCtx.state : 'own')
+      +' anchor='+(typeof anchorState==='function' ? anchorState() : 'off')
       +(state.routeDiag ? ' '+routeSnapshotText() : '');
   }catch(e){ return 'diag-failed:'+(e&&e.message?e.message:e); }
 }
@@ -7279,7 +7285,7 @@ function renderSettings(){
     + '<div class="sm"><div class="st">Stop on media change</div><div class="ss">Pause instead of trying to resume when Bluetooth disconnects or USB is unplugged</div></div>'
     + '<div class="tgl'+(state.stopOnMediaChange?' on':'')+'"><span></span></div></button>'
     + '<button class="set-row" data-toggle="steady"><div class="si"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h3l3-8 4 16 3-8h7"/></svg></div>'
-    + '<div class="sm"><div class="st">Steady audio output</div><div class="ss">Keeps sound going when the next song starts with the app in the background. Turning it off takes effect after reopening the app.</div></div>'
+    + '<div class="sm"><div class="st">Steady background playback</div><div class="ss">Keeps sound going when the next song starts with the app in the background (shared audio output + a silent background track). Fully off after reopening the app.</div></div>'
     + '<div class="tgl'+(state.steadyOutput?' on':'')+'"><span></span></div></button>'
     + '</div></div>';
   // Equaliser
@@ -7340,7 +7346,8 @@ function onSettingsClick(e){
   if(tsd){
     state.steadyOutput = !state.steadyOutput;
     Log.info('Steady audio output: '+(state.steadyOutput?'on':'off'+(eqCtx?' (takes effect after reopening the app)':'')));
-    if(state.steadyOutput) ensureSteadyOutput('turned on');
+    if(state.steadyOutput){ ensureSteadyOutput('turned on'); if(!audio.paused) startAnchor('turned on'); }
+    else if(keepAliveEl && !keepAliveEl.paused){ keepAliveStopping = true; try{ keepAliveEl.pause(); }catch(e){} keepAliveStopping = false; Log.info('Background anchor stopped (setting turned off)'); }
     else if(eqCtx && !state.eqEnabled) toastDone('Takes effect after you reopen the app');
     persistPrefs(); renderSettings(); return;
   }
@@ -8330,6 +8337,80 @@ function wireAudiobooks(){
   $('bookSleepOpts').addEventListener('click', e=>{ const b=e.target.closest('[data-bsleep]'); if(!b) return; const v=parseInt(b.getAttribute('data-bsleep'),10); setSleep(v===-1?-1:v); $('bpSleepTxt').textContent = v===0?'Sleep':(v===-1?'Chapter':v+'m'); closeSheet(); });
 }
 
+/* ============================================================================
+   BACKGROUND ANCHOR (v3.9.4)
+   Dec 18 logs: songs that START with the app in the background go silent a
+   few seconds in, even with the shared Web Audio output reporting "running"
+   and the song's position moving normally. Pause + play on the headphones,
+   or opening the app, brings the sound back. Songs started with the app
+   open are always fine, even after it's hidden. The audiobook changes were
+   checked line by line: none of their code runs in music mode.
+   What fits all of it: between songs nothing is playing for a moment, so
+   Chrome tells Android the app stopped playing media. The next song then
+   has to ask Android for permission to play sound again ("audio focus"),
+   and recent Android versions refuse or mute that request from an app in
+   the background. A headphone button press or opening the app is a
+   request Android does allow, which is why those bring the sound back.
+   Fix: a separate, inaudible track (1 second of near-silence on loop, at
+   -90dB) plays continuously alongside the music from the first play, so
+   the app never stops playing media between songs and never has to ask
+   again. It is paused shortly after the music really pauses or the queue
+   runs out, and starts again with the music.
+============================================================================ */
+let keepAliveEl = null, keepAliveUrl = null, keepAliveStopTimer = null;
+function buildAnchorWavUrl(){
+  const rate = 8000, n = rate; // 1 second, mono, 16-bit
+  const buf = new ArrayBuffer(44 + n*2), v = new DataView(buf);
+  const w = (o, str)=>{ for(let i=0;i<str.length;i++) v.setUint8(o+i, str.charCodeAt(i)); };
+  w(0,'RIFF'); v.setUint32(4, 36+n*2, true); w(8,'WAVE'); w(12,'fmt ');
+  v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true);
+  v.setUint32(24,rate,true); v.setUint32(28,rate*2,true); v.setUint16(32,2,true); v.setUint16(34,16,true);
+  w(36,'data'); v.setUint32(40, n*2, true);
+  // +/-1 step of 32768: about -90dB, far below hearing, but real audio
+  // (some browsers treat an all-zero track as "not playing sound").
+  for(let i=0;i<n;i++) v.setInt16(44+i*2, (i & 1) ? 1 : -1, true);
+  return URL.createObjectURL(new Blob([buf], {type:'audio/wav'}));
+}
+function anchorState(){ return keepAliveEl ? (keepAliveEl.paused ? 'paused' : 'playing') : 'off'; }
+function startAnchor(why){
+  clearTimeout(keepAliveStopTimer); keepAliveStopTimer = null;
+  if(!state.steadyOutput) return;
+  try{
+    if(!keepAliveEl){
+      keepAliveUrl = buildAnchorWavUrl();
+      keepAliveEl = document.createElement('audio');
+      keepAliveEl.loop = true;
+      keepAliveEl.preload = 'auto';
+      keepAliveEl.src = keepAliveUrl;
+      keepAliveEl.addEventListener('pause', ()=>{ if(!keepAliveStopping && !audio.paused) Log.warn('Background anchor was paused by the phone while music plays \u00b7 '+audioDiag()); });
+    }
+    if(keepAliveEl.paused){
+      const p = keepAliveEl.play();
+      if(p && p.then) p.then(()=>Log.info('Background anchor playing ('+why+')'))
+        .catch(e=>Log.warn('Background anchor could not start ('+why+'): '+(e&&e.name?e.name:e)));
+    }
+  }catch(e){ Log.warn('Background anchor failed: '+(e&&e.message?e.message:e)); }
+}
+let keepAliveStopping = false;
+function scheduleAnchorStop(why, delay){
+  if(!keepAliveEl || keepAliveEl.paused) return;
+  clearTimeout(keepAliveStopTimer);
+  keepAliveStopTimer = setTimeout(()=>{
+    keepAliveStopTimer = null;
+    if(!keepAliveEl || keepAliveEl.paused || !audio.paused) return; // music is playing again
+    keepAliveStopping = true;
+    try{ keepAliveEl.pause(); }catch(e){}
+    keepAliveStopping = false;
+    Log.info('Background anchor paused ('+why+')');
+  }, delay);
+}
+onAudio('play', ()=>startAnchor(state.mode==='book' ? 'audiobook playing' : 'music playing'));
+onAudio('pause', ()=>{
+  // A song ending naturally is followed by the next one: keep the anchor
+  // going through the change. Only stop if nothing has started after a while.
+  if(audio.ended) scheduleAnchorStop('nothing played after the last track ended', 8000);
+  else scheduleAnchorStop('playback paused', 3000);
+});
 /* ============================================================================
    AUDIOBOOK RESUME, STOP LOG AND READING LOG (v3.9.0)
 

@@ -1393,13 +1393,19 @@ const state = {
   unplayableList: [],       // [{id, reason, reasonLabel, canDeleteFromDevice}] from the last scan
   unplayableSelected: new Set(), // ids currently marked for removal in the open view
   // ---- media-change behavior ----
+  steadyOutput: true,       // v3.9.3: play everything through one Web Audio output opened while the app is open
   stopOnMediaChange: false, // when true, an output-device-change pause is respected instead of auto-resumed
   // ---- audio route diagnostics (v3.7.4, opt-in) ----
   routeDiag: false,         // when true, measure AudioContext.outputLatency to detect real route changes
 };
 /* app metadata + changelog (newest first) */
-const APP_VERSION = '3.9.2';
+const APP_VERSION = '3.9.3';
 const CHANGELOG = [
+  { v:'3.9.3', date:'Dec 18, 2026', items:[
+    'New fix for sound dying a few seconds into songs that start while the app is in the background. The Dec 18 log ruled out the folder lookup: songs found ahead of time still went quiet. What all the failing songs share is that they started with the app in the background, and on Android Chrome each new song opens its own audio output, which goes badly in the background. Now all songs play through one shared audio output, opened the first time a song plays with the app open and kept for the whole session, so a song changing in the background feeds an output that is already running. Called "Steady audio output" in Settings \u2192 Playback (on by default).',
+    'If the browser ever suspends that output, the app now sees it, logs it ("AUDIO OUTPUT SUSPENDED"), and restarts it, checking every 2 seconds while a song plays. Every log line also shows which output is in use and its state (output=shared:running).',
+    'The log now marks clearly when the app goes to the background and when it becomes active again (\u25bc / \u25b2), with how long it was away and what was playing at that moment.',
+  ]},
   { v:'3.9.2', date:'Dec 17, 2026', items:[
     'Fixed (the real cause this time): sound cut out about 5 seconds into every song that started on its own with the app in the background. The log showed it song by song: at 5 seconds the app looked up the following song in your music folder, and every time that lookup ran with the app in the background the sound died; when it ran with the app open, the song played fine. The app now finds the next 40 songs (and their covers) ahead of time while the app is open, stops the moment you leave the app, and never touches the music folder while a song is playing in the background. A song that wasn\u2019t found ahead is looked up only after the current song ends.',
     'The audio route probe (a diagnostic that kept a second, silent audio output open all the time and was shown to give meaningless readings) no longer switches itself on at launch.',
@@ -3742,6 +3748,7 @@ async function playSong(id){
   state.currentId = id;
   applyAudioSettingsTo(audio);
   if(state.eqEnabled) ensureEQ();
+  else if(state.steadyOutput) ensureSteadyOutput('song started');
   pushRecent(id);
   resetDriftAccounting();
   stallLoggedForSrc = false;
@@ -3865,7 +3872,7 @@ function togglePlay(){
   if(state.mode==='book'){
     if(!state.currentBookId) return;
     if(!bookIsLoaded()){ playBook(state.currentBookId, {openPlayer:false}); return; }
-    if(audio.paused){ pendingResumeReason='user pressed play (audiobook)'; audio.play(); state.playing=true; }
+    if(audio.paused){ pendingResumeReason='user pressed play (audiobook)'; if(!state.eqEnabled) ensureSteadyOutput('play pressed'); audio.play(); state.playing=true; }
     else { requestPause('user pressed pause (audiobook)'); saveBookProgress(true); }
     updatePlayButtons();
     return;
@@ -3876,7 +3883,7 @@ function togglePlay(){
     if(ids.length){ playContext(ids, state.shuffle ? -1 : 0); }
     return;
   }
-  if(audio.paused){ pendingResumeReason='user pressed play'; audio.play(); state.playing=true; }
+  if(audio.paused){ pendingResumeReason='user pressed play'; if(!state.eqEnabled) ensureSteadyOutput('play pressed'); audio.play(); state.playing=true; }
   else { requestPause('user pressed pause'); }
   updatePlayButtons();
 }
@@ -4293,6 +4300,16 @@ if(navigator.mediaDevices && typeof navigator.mediaDevices.addEventListener==='f
   });
 }
 onAudio('timeupdate', updateProgress);
+let lastOutputCheckAt = 0;
+onAudio('timeupdate', ()=>{
+  const now = Date.now();
+  if(now - lastOutputCheckAt < 2000) return;
+  lastOutputCheckAt = now;
+  if(eqCtx && eqCtx.state!=='running' && !audio.paused){
+    Log.warn('Audio output found '+eqCtx.state+' while the song plays (position still moving) \u2014 restarting it');
+    resumeSteadyOutput('watchdog');
+  }
+});
 onAudio('timeupdate', maybeFireDeferredPreload);
 onAudio('pause', ()=>{ if(trackSegStart){ trackPlayingMs += Date.now() - trackSegStart; trackSegStart = 0; } });
 onAudio('play', ()=>{ if(trackPlayStartWall && !trackSegStart) trackSegStart = Date.now(); });
@@ -4628,6 +4645,23 @@ function wireEventTrace(){
    cover the paths that don't fire those. Every one of them flushes the log,
    because any of them can be the last code that runs before the page is
    frozen or discarded. */
+function fmtSpan(ms){
+  const sec = Math.round(ms/1000);
+  if(sec < 60) return (ms/1000).toFixed(1)+'s';
+  const m = Math.floor(sec/60), r = sec%60;
+  return m<60 ? m+'m '+r+'s' : Math.floor(m/60)+'h '+(m%60)+'m';
+}
+function nowPlayingDesc(){
+  try{
+    const st = audio.paused ? 'paused' : 'playing';
+    if(state.mode==='book'){
+      const b = state.books.get(state.currentBookId);
+      return b ? 'audiobook "'+b.title+'" ch '+(state.currentPart+1)+' '+st+' at '+fmtTime(audio.currentTime||0) : 'no audiobook loaded';
+    }
+    const sg = state.library.get(state.currentId);
+    return sg ? '"'+sg.title+'" '+st+' at '+fmtTime(audio.currentTime||0) : 'nothing loaded';
+  }catch(e){ return ''; }
+}
 function wireLifecycleForensics(){
   document.addEventListener('visibilitychange', ()=>{
     const now = Date.now();
@@ -4635,12 +4669,13 @@ function wireLifecycleForensics(){
     lastVisibilityChangeAt = now;
     if(document.visibilityState === 'hidden'){
       backgroundEnteredAt = now;
-      Log.warn('APP BACKGROUNDED (was visible for '+(sinceLast/1000).toFixed(1)+'s) \u00b7 '+audioDiag());
+      Log.warn('\u25bc APP WENT TO THE BACKGROUND (was open for '+fmtSpan(sinceLast)+') \u2014 '+nowPlayingDesc()+' \u00b7 '+audioDiag());
       recordHeartbeat();
       Log.flush();   // last chance to persist before Android may freeze us
     }else{
       const bgFor = backgroundEnteredAt ? (now - backgroundEnteredAt) : 0;
-      Log.warn('APP FOREGROUNDED (was backgrounded for '+(bgFor/1000).toFixed(1)+'s) \u00b7 '+audioDiag());
+      Log.warn('\u25b2 APP IS ACTIVE AGAIN (in the background for '+fmtSpan(bgFor)+') \u2014 '+nowPlayingDesc()+' \u00b7 '+audioDiag());
+      if(eqCtx && eqCtx.state!=='running' && !audio.paused) resumeSteadyOutput('app opened');
       analyzeGap('returned to foreground');
     }
   });
@@ -4865,6 +4900,7 @@ function audioDiag(){
       +' paused='+audio.paused+' ended='+audio.ended+' vis='+vis
       +' out='+out
       +' t='+t+'/'+dStr+' buf='+buf+' err='+err
+      +' output='+(eqCtx ? 'shared:'+eqCtx.state : 'own')
       +(state.routeDiag ? ' '+routeSnapshotText() : '');
   }catch(e){ return 'diag-failed:'+(e&&e.message?e.message:e); }
 }
@@ -5909,7 +5945,7 @@ function persistPrefs(){
   prefsTimer = setTimeout(()=>{
     DB.set('prefs', {sort:state.sort, volume:state.volume, shuffle:state.shuffle, repeat:state.repeat, view:state.view,
       accent:state.accent, speed:state.speed, bookSpeed:state.bookSpeed, eqEnabled:state.eqEnabled, eqGains:state.eqGains,
-      favorites:state.favorites, recent:state.recent, stopOnMediaChange:state.stopOnMediaChange,
+      favorites:state.favorites, recent:state.recent, stopOnMediaChange:state.stopOnMediaChange, steadyOutput:state.steadyOutput,
       routeDiag:state.routeDiag}).catch(()=>{});
   }, 250);
 }
@@ -6811,6 +6847,7 @@ async function boot(){
       if(typeof prefs.eqEnabled==='boolean') state.eqEnabled = prefs.eqEnabled;
       if(Array.isArray(prefs.eqGains) && prefs.eqGains.length===6) state.eqGains = prefs.eqGains.slice();
       if(typeof prefs.stopOnMediaChange==='boolean') state.stopOnMediaChange = prefs.stopOnMediaChange;
+      if(typeof prefs.steadyOutput==='boolean') state.steadyOutput = prefs.steadyOutput;
       // v3.9.2: the route probe kept a second, silent audio output open the
       // whole time and its readings were shown to be meaningless on this
       // phone. It no longer comes back on by itself at launch.
@@ -7144,8 +7181,45 @@ function ensureEQ(){
       return src;
     });
     if(eqCtx.state==='suspended' && eqCtx.resume) eqCtx.resume().catch(()=>{});
+    eqCtx.onstatechange = ()=>{
+      const st = eqCtx.state;
+      if(st==='running') Log.info('Audio output: running');
+      else{
+        Log.warn('AUDIO OUTPUT '+st.toUpperCase()+' by the browser'+(audio.paused?'':' while a song is playing')+' \u00b7 '+audioDiag());
+        if(!audio.paused) resumeSteadyOutput('it was '+st);
+      }
+    };
+    Log.info('Audio output opened (Web Audio, state '+eqCtx.state+', '+eqCtx.sampleRate+'Hz). Every song from now on plays through this one output.');
     return true;
-  }catch(e){ eqCtx=null; eqFilters=[]; eqSources=[]; return false; }
+  }catch(e){ eqCtx=null; eqFilters=[]; eqSources=[]; Log.warn('Could not open the shared audio output: '+(e&&e.message?e.message:e)); return false; }
+}
+/* v3.9.3 "Steady audio output". Dec 18 log: songs that START while the app
+   is in the background lose their sound (or stall) a few seconds in, while
+   songs that started with the app open keep playing fine after it's hidden.
+   Ruled out by earlier versions: the next-song folder lookup (v3.9.2) and
+   the route probe. What's left is Chrome opening a fresh audio output for
+   each new song, which in the background it does badly. So all songs now
+   play through ONE output (the equaliser's Web Audio chain, flat when the
+   EQ is off), opened the first time a song starts with the app open and
+   kept for the whole session. A song changing in the background just feeds
+   the output that's already running. Unlike a player's own output, this
+   one reports when the browser suspends it, so it is logged and restarted.
+   Only ever opened with the app open: an output opened in the background
+   can start suspended, which would mean silence. */
+function ensureSteadyOutput(why){
+  if(!state.steadyOutput) return false;
+  if(eqCtx){ if(eqCtx.state!=='running' && !audio.paused) resumeSteadyOutput(why); return true; }
+  if(document.hidden) return false;
+  return ensureEQ();
+}
+let steadyResumeAt = 0;
+function resumeSteadyOutput(why){
+  if(!eqCtx || !eqCtx.resume) return;
+  const now = Date.now();
+  if(now - steadyResumeAt < 1500) return;
+  steadyResumeAt = now;
+  eqCtx.resume().then(()=>Log.info('Audio output restarted ('+why+') \u2014 state now '+eqCtx.state))
+    .catch(e=>Log.warn('Audio output could not be restarted ('+why+'): '+(e&&e.name?e.name:e)+'. Open the app or press play to bring the sound back.'));
 }
 function applyEQ(){
   if(!eqFilters.length) return;
@@ -7204,6 +7278,9 @@ function renderSettings(){
     + '<button class="set-row" data-toggle="stopmedia"><div class="si"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M22 9.5v5L16 12z"/><line x1="1" y1="1" x2="23" y2="23"/></svg></div>'
     + '<div class="sm"><div class="st">Stop on media change</div><div class="ss">Pause instead of trying to resume when Bluetooth disconnects or USB is unplugged</div></div>'
     + '<div class="tgl'+(state.stopOnMediaChange?' on':'')+'"><span></span></div></button>'
+    + '<button class="set-row" data-toggle="steady"><div class="si"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h3l3-8 4 16 3-8h7"/></svg></div>'
+    + '<div class="sm"><div class="st">Steady audio output</div><div class="ss">Keeps sound going when the next song starts with the app in the background. Turning it off takes effect after reopening the app.</div></div>'
+    + '<div class="tgl'+(state.steadyOutput?' on':'')+'"><span></span></div></button>'
     + '</div></div>';
   // Equaliser
   html += '<div class="set-group"><h3>Equaliser</h3><div class="set-card">'
@@ -7259,6 +7336,14 @@ function onSettingsClick(e){
   if(tg){ setEQEnabled(!state.eqEnabled); renderSettings(); return; }
   const trd = e.target.closest('[data-toggle="routediag"]');
   if(trd){ setRouteDiag(!state.routeDiag); renderSettings(); return; }
+  const tsd = e.target.closest('[data-toggle="steady"]');
+  if(tsd){
+    state.steadyOutput = !state.steadyOutput;
+    Log.info('Steady audio output: '+(state.steadyOutput?'on':'off'+(eqCtx?' (takes effect after reopening the app)':'')));
+    if(state.steadyOutput) ensureSteadyOutput('turned on');
+    else if(eqCtx && !state.eqEnabled) toastDone('Takes effect after you reopen the app');
+    persistPrefs(); renderSettings(); return;
+  }
   const tsm = e.target.closest('[data-toggle="stopmedia"]');
   if(tsm){ setStopOnMediaChange(!state.stopOnMediaChange); renderSettings(); return; }
   const ep = e.target.closest('[data-eqpreset]');
@@ -7938,6 +8023,7 @@ async function playBookPart(partIndex, seekTime, autoplay){
   const outgoingBookEl = audio;
   swapAudioElements();
   loadedBookPartKey = state.currentBookId+'#'+partIndex;
+  if(!state.eqEnabled) ensureSteadyOutput('chapter started');
   resetDriftAccounting();
   audio.playbackRate = state.bookSpeed;
   intentionalPause = false;
